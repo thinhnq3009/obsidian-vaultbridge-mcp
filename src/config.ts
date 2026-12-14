@@ -61,6 +61,11 @@ type CliOverrides = Record<string, string | undefined>;
 type VaultCandidate = { path: string; open: boolean };
 type ObsidianRegistry = { vaults?: Record<string, { path?: unknown; open?: unknown }> };
 
+/** Only static operator guidance and known setting names belong in diagnostics. */
+export class ConfigurationError extends Error {
+  constructor(message: string, readonly diagnostic: string = message) { super(message); }
+}
+
 export function loadConfig(source: NodeJS.ProcessEnv = process.env, argv: string[] = process.argv.slice(2)): AppConfig {
   const parsedArgs = parseCliArgs(argv);
   const merged: Record<string, string | undefined> = {
@@ -69,13 +74,17 @@ export function loadConfig(source: NodeJS.ProcessEnv = process.env, argv: string
     ...parsedArgs,
   };
   const parsed = envSchema.safeParse(merged);
-  if (!parsed.success) throw new Error(`Invalid configuration: ${parsed.error.issues.map((issue) => issue.message).join("; ")}`);
+  if (!parsed.success) {
+    const fields = parsed.error.issues.map((issue) => issue.path[0]).filter((key) => typeof key === "string" && Object.hasOwn(envSchema.shape, key));
+    throw new ConfigurationError(`Invalid configuration: ${parsed.error.issues.map((issue) => issue.message).join("; ")}`,
+      `Invalid configuration: check ${fields.join(", ") || "your settings"}.`);
+  }
   const data = parsed.data;
   const vaultPath = data.BACKEND === "filesystem" ? resolveFilesystemVaultPath(data.VAULT_PATH, merged) : data.VAULT_PATH;
-  if (data.BACKEND === "filesystem" && !vaultPath) throw new Error("Invalid filesystem configuration: VAULT_PATH is required and no Obsidian vault could be auto-detected. Pass --vault or set VAULT_PATH.");
-  if (data.BACKEND === "local-rest" && !data.OBSIDIAN_API_KEY) throw new Error("Invalid Local REST configuration: OBSIDIAN_API_KEY is required");
+  if (data.BACKEND === "filesystem" && !vaultPath) throw new ConfigurationError("Invalid filesystem configuration: VAULT_PATH is required and no Obsidian vault could be auto-detected. Pass --vault or set VAULT_PATH.");
+  if (data.BACKEND === "local-rest" && !data.OBSIDIAN_API_KEY) throw new ConfigurationError("Invalid Local REST configuration: OBSIDIAN_API_KEY is required");
   if (!isLoopbackHost(data.MCP_HTTP_HOST) && !data.MCP_AUTH_TOKEN && data.MCP_AUTH_MODE !== "oauth"
-    && !(data.MCP_AUTH_MODE === "none" && data.MCP_ALLOW_UNAUTHENTICATED_NETWORK)) throw new Error("MCP_AUTH_TOKEN is required when MCP_HTTP_HOST is not loopback, unless an explicit safe alternative mode is configured");
+    && !(data.MCP_AUTH_MODE === "none" && data.MCP_ALLOW_UNAUTHENTICATED_NETWORK)) throw new ConfigurationError("MCP_AUTH_TOKEN is required when MCP_HTTP_HOST is not loopback, unless an explicit safe alternative mode is configured");
 
   const config: AppConfig = {
     backend: data.BACKEND,
@@ -129,9 +138,9 @@ function resolveFilesystemVaultPath(configuredPath: string | undefined, environm
   const registryCandidates = readObsidianRegistryCandidates(environment);
   const openCandidates = registryCandidates.filter((candidate) => candidate.open);
   if (openCandidates.length === 1) return openCandidates[0]?.path;
-  if (openCandidates.length > 1) throw new Error("Invalid filesystem configuration: multiple open Obsidian vaults were auto-detected. Pass --vault or set VAULT_PATH.");
+  if (openCandidates.length > 1) throw new ConfigurationError("Invalid filesystem configuration: multiple open Obsidian vaults were auto-detected. Pass --vault or set VAULT_PATH.");
   if (registryCandidates.length === 1) return registryCandidates[0]?.path;
-  if (registryCandidates.length > 1) throw new Error("Invalid filesystem configuration: multiple Obsidian vaults were auto-detected. Pass --vault or set VAULT_PATH.");
+  if (registryCandidates.length > 1) throw new ConfigurationError("Invalid filesystem configuration: multiple Obsidian vaults were auto-detected. Pass --vault or set VAULT_PATH.");
 
   const currentDirectory = process.cwd();
   return isValidVaultPath(currentDirectory) ? currentDirectory : undefined;
@@ -203,7 +212,10 @@ export function parseCliArgs(argv: string[]): CliOverrides {
     if (argument === "--http" || argument === "--stdio") { overrides.MCP_TRANSPORT = argument.slice(2); continue; }
     if (argument === "--read-only") { overrides.READ_ONLY = "true"; continue; }
     if (argument === "--colorful") { overrides.COLORFUL_LOGS = "true"; continue; }
-    const [rawKey, inlineValue] = argument.slice(2).split("=", 2);
+    // Only the first '=' is syntax. Paths and option values can contain more.
+    const separator = argument.indexOf("=");
+    const rawKey = argument.slice(2, separator === -1 ? undefined : separator);
+    const inlineValue = separator === -1 ? undefined : argument.slice(separator + 1);
     const candidate = inlineValue ?? argv[index + 1];
     const value = inlineValue ?? (candidate && !candidate.startsWith("--") ? candidate : undefined);
     if (inlineValue === undefined && value !== undefined) index += 1;
@@ -239,22 +251,22 @@ function isLoopbackHost(host: string): boolean {
 
 export function validateHttpDeployment(config: AppConfig): void {
   const mode = httpAuthMode(config);
-  if ((mode !== "token" && config.mcpAuthToken) || (mode === "token" && !config.mcpAuthToken)) throw new Error("MCP_AUTH_TOKEN is required only in token mode; authentication modes cannot be combined.");
+  if ((mode !== "token" && config.mcpAuthToken) || (mode === "token" && !config.mcpAuthToken)) throw new ConfigurationError("MCP_AUTH_TOKEN is required only in token mode; authentication modes cannot be combined.");
   if (mode === "oauth") {
-    if (!config.mcpOauthEnabled) throw new Error("OAuth is default-off pending #60; explicitly set MCP_OAUTH_ENABLED=true for experimental use.");
-    if (!config.vaultPath || config.backend !== "filesystem" || !config.mcpVaultId) throw new Error("OAuth requires a filesystem vault and explicit MCP_VAULT_ID.");
+    if (!config.mcpOauthEnabled) throw new ConfigurationError("OAuth is default-off pending #60; explicitly set MCP_OAUTH_ENABLED=true for experimental use.");
+    if (!config.vaultPath || config.backend !== "filesystem" || !config.mcpVaultId) throw new ConfigurationError("OAuth requires a filesystem vault and explicit MCP_VAULT_ID.");
     const issuer = new URL(config.mcpOauthIssuer ?? "invalid:");
     if (!["https:", "http:"].includes(issuer.protocol) || issuer.username || issuer.password || issuer.search || issuer.hash
       || issuer.pathname !== "/api/auth" || issuer.href !== config.mcpOauthIssuer
-      || (issuer.protocol !== "https:" && !isLoopbackHost(issuer.hostname))) throw new Error("OAuth requires a canonical HTTPS MCP_OAUTH_ISSUER ending in /api/auth (HTTP loopback only).");
-    if (!config.mcpAllowedHosts?.includes(issuer.hostname)) throw new Error("OAuth issuer host must be in MCP_ALLOWED_HOSTS.");
+      || (issuer.protocol !== "https:" && !isLoopbackHost(issuer.hostname))) throw new ConfigurationError("OAuth requires a canonical HTTPS MCP_OAUTH_ISSUER ending in /api/auth (HTTP loopback only).");
+    if (!config.mcpAllowedHosts?.includes(issuer.hostname)) throw new ConfigurationError("OAuth issuer host must be in MCP_ALLOWED_HOSTS.");
     if (["/", "/api", "/api/auth", "/.well-known"].some((prefix) => config.mcpHttpPath === prefix)
-      || config.mcpHttpPath.startsWith("/api/auth/") || config.mcpHttpPath.startsWith("/.well-known/")) throw new Error("MCP path overlaps OAuth endpoints.");
+      || config.mcpHttpPath.startsWith("/api/auth/") || config.mcpHttpPath.startsWith("/.well-known/")) throw new ConfigurationError("MCP path overlaps OAuth endpoints.");
   }
   if (!isLoopbackHost(config.mcpHttpHost)) {
-    if (!config.mcpHttpTlsProxy) throw new Error("Network HTTP requires TLS termination at a trusted proxy and MCP_HTTP_TLS_PROXY=true.");
-    if (mode === "none" && !config.mcpAllowUnauthenticatedNetwork) throw new Error("Network HTTP requires MCP_AUTH_TOKEN or explicit MCP_ALLOW_UNAUTHENTICATED_NETWORK=true in none mode.");
-    if (!config.mcpAllowedHosts?.length) throw new Error("Network HTTP requires an explicit MCP_ALLOWED_HOSTS allowlist.");
+    if (!config.mcpHttpTlsProxy) throw new ConfigurationError("Network HTTP requires TLS termination at a trusted proxy and MCP_HTTP_TLS_PROXY=true.");
+    if (mode === "none" && !config.mcpAllowUnauthenticatedNetwork) throw new ConfigurationError("Network HTTP requires MCP_AUTH_TOKEN or explicit MCP_ALLOW_UNAUTHENTICATED_NETWORK=true in none mode.");
+    if (!config.mcpAllowedHosts?.length) throw new ConfigurationError("Network HTTP requires an explicit MCP_ALLOWED_HOSTS allowlist.");
   }
 }
 

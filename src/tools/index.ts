@@ -2,7 +2,8 @@ import type { ToolRegistrar } from "./common.js";
 import { registerAddCanvasEdgeTool } from "./addCanvasEdge.js";
 import { registerAddCanvasNodeTool } from "./addCanvasNode.js";
 import { registerAppendToNoteTool } from "./appendToNote.js";
-import { registerApplyNoteEditsTool } from "./applyNoteEdits.js";
+import { registerApplyNoteEditsTool, registerPreviewNoteEditsTool } from "./applyNoteEdits.js";
+import { registerBacklinksTool } from "./backlinks.js";
 import { registerCreateCanvasTool } from "./createCanvas.js";
 import { registerDeleteCanvasTool } from "./deleteCanvas.js";
 import { registerDeletePathTool } from "./deletePath.js";
@@ -12,6 +13,7 @@ import { registerMovePathTool } from "./movePath.js";
 import { registerOpenFileTool } from "./openFile.js";
 import { registerPatchFrontmatterTool } from "./patchFrontmatter.js";
 import { registerPatchHeadingTool } from "./patchHeading.js";
+import { registerPreviewFolderChangeTool } from "./previewFolderChange.js";
 import { registerReadNoteSectionTool } from "./readNoteSection.js";
 import { registerReadNoteTool } from "./readNote.js";
 import { registerReadNoteMetadataTool } from "./readNoteMetadata.js";
@@ -38,6 +40,7 @@ export const toolRegistrars: ToolRegistrar[] = [
   registerReadNoteTool,
   registerReadNoteSectionTool,
   registerReadNoteMetadataTool,
+  registerBacklinksTool,
   registerReadCanvasTool,
   registerWriteNoteTool,
   registerWriteNotesBulkTool,
@@ -46,6 +49,7 @@ export const toolRegistrars: ToolRegistrar[] = [
   registerDeleteCanvasTool,
   registerAppendToNoteTool,
   registerApplyNoteEditsTool,
+  registerPreviewNoteEditsTool,
   registerPatchHeadingTool,
   registerPatchFrontmatterTool,
   registerSearchTool,
@@ -56,6 +60,7 @@ export const toolRegistrars: ToolRegistrar[] = [
   registerAddCanvasEdgeTool,
   registerUpdateCanvasEdgeTool,
   registerRemoveCanvasEdgeTool,
+  registerPreviewFolderChangeTool,
   registerMovePathTool,
   registerRenamePathTool,
   registerDeletePathTool,
