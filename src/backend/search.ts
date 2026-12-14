@@ -153,7 +153,12 @@ export class VaultSearchService {
         // Mutations/rebuilds seal the batch and cannot interleave with projections.
         for (const pending of batch) {
           try { pending.resolve(await this.searchNow(pending.query, pending.authorization)); }
-          catch (error) { pending.reject(error); }
+          catch (error) {
+            // A failed recheck (notably after a regex worker) invalidates
+            // the snapshot for every pending request in this batch.
+            if (error instanceof VaultError && error.code === "INDEX_ERROR") throw error;
+            pending.reject(error);
+          }
         }
       }).catch((error: unknown) => { for (const pending of batch) pending.reject(error); });
     });
@@ -306,6 +311,10 @@ export class VaultSearchService {
       for (const documentPath of this.documents.keys()) {
         if (documentPath.startsWith(`${relative}/`)) this.remove(path.join(this.vaultRoot, documentPath));
       }
+    }
+    if (stat?.isSymbolicLink()) {
+      this.remove(absolute);
+      return;
     }
     if (stat?.isDirectory()) {
       this.remove(absolute);
