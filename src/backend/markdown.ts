@@ -3,7 +3,7 @@ import { unified } from "unified";
 import remarkFrontmatter from "remark-frontmatter";
 import remarkParse from "remark-parse";
 import { visit } from "unist-util-visit";
-import { parseDocument } from "yaml";
+import { isScalar as isYamlScalar, isSeq, parseDocument } from "yaml";
 
 import type { PatchOperation } from "../types.js";
 import { VaultError } from "../types.js";
@@ -124,14 +124,33 @@ export function patchFrontmatterContent(content: string, field: string, value: u
   const source = stripBom(content);
   const newline = source.includes("\r\n") ? "\r\n" : "\n";
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(source);
-  const document = parseDocument(match?.[1] ?? "");
+  const document = parseDocument(match?.[1] ?? "", { intAsBigInt: true });
   if (document.errors.length > 0) throw new VaultError("Invalid YAML frontmatter.", { code: "INVALID_MARKDOWN", details: document.errors.map((error) => error.message) });
-  const exists = document.hasIn(field.split("."));
-  if (!exists && !createIfMissing) throw new VaultError(`Frontmatter field not found: ${field}`, { code: "NOT_FOUND" });
   const path = field.split(".");
-  const current = toPlainYamlValue(document.getIn(path));
-  if (operation === "replace" || current === undefined) document.setIn(path, value);
-  else document.setIn(path, patchFrontmatterValue(current, value, operation));
+  if (!document.hasIn(path) && !createIfMissing) throw new VaultError(`Frontmatter field not found: ${field}`, { code: "NOT_FOUND" });
+  const target = document.getIn(path, true);
+
+  // Keep the original numeric lexemes, even for nested floats whose parsed
+  // number is already rounded. Override tags on this document only; setIn may
+  // update the target scalar in place, so that scalar must serialize normally.
+  document.schema.tags = document.schema.tags.map((tag) => {
+    const format = tag.stringify;
+    if (!format || !["tag:yaml.org,2002:int", "tag:yaml.org,2002:float"].includes(tag.tag)) return tag;
+    return { ...tag, stringify(node, ...args) {
+      return node !== target && node.source !== undefined ? node.source : format(node, ...args);
+    } };
+  });
+
+  if (operation === "replace" || target === undefined) document.setIn(path, value);
+  else if (isSeq(target)) {
+    // Do not materialize and re-parse existing sequence elements via JS numbers.
+    const items = (Array.isArray(value) ? value : [value]).map((item: unknown) => document.createNode(item));
+    target.items = operation === "append" ? [...target.items, ...items] : [...items, ...target.items];
+  } else {
+    const current = isYamlScalar(target) && (typeof target.value === "bigint" || typeof target.value === "number")
+      ? target.source : toPlainYamlValue(document.getIn(path));
+    document.setIn(path, patchFrontmatterValue(current, value, operation));
+  }
   const yaml = document.toString({ lineWidth: 0 }).trimEnd().replace(/\n/gu, newline);
   const block = `---${newline}${yaml}${newline}---${newline}`;
   return bom + (match ? block + source.slice(match[0].length) : block + source);
