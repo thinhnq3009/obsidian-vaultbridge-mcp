@@ -151,7 +151,9 @@ npm ci
 npm run build
 npm run lint
 npx vitest run test/e2eLifecycle.test.ts test/e2eDiscovery.test.ts test/oauthSingleTunnel.test.ts
-npx tsx scripts/local-e2e.mjs
+npm run smoke:oauth  # required, loopback and in-memory metadata only
+# Optional: uses the live public client and key documents, no login or vault.
+npm run diagnose:oauth-metadata
 # Requires cloudflared and public network access. Exposes only a disposable vault.
 npx tsx scripts/tunnel-chatgpt-e2e.mjs
 # Optional: retain the disposable server/tunnel until Ctrl+C.
@@ -163,7 +165,8 @@ npx tsx scripts/tunnel-chatgpt-e2e.mjs --keep-alive
 The evidence layers are intentionally separate:
 
 - **Vitest (deterministic, fixture metadata/JWKS):** simulated `private_key_jwt` positive exchange, wrong key/audience/expiry, replay and refresh; native PKCE failures; root grant rejection; owner route isolation even with valid owner cookies, CSRF headers, and MCP bearer credentials. Discovery tests reject inconsistent aliases, bad responses, and private metadata leaks. Lifecycle tests cover delayed/failed teardown, active streaming connections, repeated cleanup, child escalation, interruption during startup, and emergency retention for stalled startup. POSIX signal-specific cases are not exercised on Windows.
-- **Local CLI:** live ChatGPT CIMD/client-auth rejection diagnostics, plus a **pre-provisioned disposable native client** that performs valid PKCE, a scoped MCP read, denied subtree/write, refresh rotation, and grant revocation. Native client provisioning uses only the disposable SQLite fixture; it is not DCR and does not change ChatGPT's registered authentication method.
+- **Required local CLI:** fixed client metadata and public-key fixtures replace only outgoing CIMD requests in the smoke process. It rejects unrecognized metadata URLs and refuses non-loopback fetches. Both fixture reads and provider-side validation are required. It also uses a **pre-provisioned disposable native client** that performs valid PKCE, a scoped MCP read, denied subtree/write, refresh rotation, and grant revocation. Native client provisioning uses only the disposable SQLite fixture; it is not DCR and does not change ChatGPT's registered authentication method.
+- **Optional live metadata:** `npm run diagnose:oauth-metadata` checks only the public client and key documents with the normal HTTPS metadata transport. PASS/FAIL and a nonzero exit on failure are separate from the required smoke. Its status is NOT RUN in the local smoke. It does not exchange tokens or drive any browser or connector.
 - **HTTPS CLI:** the same native positive flow actually traverses the public tunnel for authorization, token exchange, MCP, and refresh; grant management stays on the private listener. Authenticated GET/POST probes assert private endpoints remain absent on the public origin. Host spoofing is a local-listener/Vitest check, not a claimed live tunnel probe.
 - **Real ChatGPT UI/client:** remains NOT RUN unless separately exercised and evidenced with the actual connector. A successful native or simulated client is not proof of ChatGPT browser/cookie compatibility.
 

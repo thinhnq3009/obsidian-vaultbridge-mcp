@@ -1,0 +1,13 @@
+{"label":"before-79550ec","node":"v24.24.0","platform":"linux","arch":"x64","cpus":9}
+{"label":"before-79550ec","size":1000,"indexMode":"scan","startupMs":2881,"retainedMiB":5.61}
+{"label":"before-79550ec","size":1000,"indexMode":"indexed","startupMs":2331,"retainedMiB":0.19}
+{"label":"before-79550ec","size":1000,"indexMode":"indexed","scope":"global","kind":"exact","samples":[{"ms":171.7,"heapDeltaMiB":12.48},{"ms":166,"heapDeltaMiB":12.33},{"ms":258.7,"heapDeltaMiB":12.18}]}
+{"label":"before-79550ec","size":1000,"indexMode":"indexed","scope":"global","kind":"fuzzy","samples":[{"ms":148.2,"heapDeltaMiB":12.94},{"ms":244.8,"heapDeltaMiB":12.96},{"ms":166.7,"heapDeltaMiB":12.86}]}
+{"label":"before-79550ec","size":1000,"indexMode":"indexed","scope":"scoped","kind":"exact","samples":[{"ms":798.2,"heapDeltaMiB":43.05},{"ms":902.7,"heapDeltaMiB":43},{"ms":615.1,"heapDeltaMiB":43.03}]}
+{"label":"before-79550ec","size":1000,"indexMode":"indexed","scope":"scoped","kind":"fuzzy","samples":[{"ms":844,"heapDeltaMiB":42.44},{"ms":598.1,"heapDeltaMiB":42.66},{"ms":233,"heapDeltaMiB":42.66}]}
+{"label":"before-79550ec","size":10000,"indexMode":"scan","startupMs":21960.9,"retainedMiB":36.95}
+{"label":"before-79550ec","size":10000,"indexMode":"indexed","startupMs":22745,"retainedMiB":0.59}
+{"label":"before-79550ec","size":10000,"indexMode":"indexed","scope":"global","kind":"exact","samples":[{"ms":1379.2,"heapDeltaMiB":17.02},{"ms":2135,"heapDeltaMiB":17.02},{"ms":1144.3,"heapDeltaMiB":17.05}]}
+{"label":"before-79550ec","size":10000,"indexMode":"indexed","scope":"global","kind":"fuzzy","samples":[{"ms":741.4,"heapDeltaMiB":20.4},{"ms":2255.3,"heapDeltaMiB":20.46},{"ms":2040.1,"heapDeltaMiB":20.27}]}
+{"label":"before-79550ec","size":10000,"indexMode":"indexed","scope":"scoped","kind":"exact","samples":[{"ms":3217.3,"heapDeltaMiB":49.75},{"ms":4922.5,"heapDeltaMiB":69.6},{"ms":4956.7,"heapDeltaMiB":69.51}]}
+{"label":"before-79550ec","size":10000,"indexMode":"indexed","scope":"scoped","kind":"fuzzy","samples":[{"ms":3796.3,"heapDeltaMiB":51.68},{"ms":3374.7,"heapDeltaMiB":70.86},{"ms":6053.3,"heapDeltaMiB":71.08}]}
