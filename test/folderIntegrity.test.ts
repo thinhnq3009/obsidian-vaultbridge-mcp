@@ -9,6 +9,15 @@ let fixture: RegressionFixture;
 beforeEach(async () => { fixture = await createRegressionFixture({ maxTreeEntries: 1 }); });
 afterEach(async () => { vi.restoreAllMocks(); await fixture.close(); });
 
+it("distinguishes a regular file from an existing or newly created directory", async () => {
+  const { backend } = fixture;
+  const before = await fixture.bytes("Comments.md");
+  await expect(backend.createFolder("Comments.md")).rejects.toMatchObject({ code: "ALREADY_EXISTS" });
+  expect(await fixture.bytes("Comments.md")).toEqual(before);
+  expect(await backend.createFolder("Notes")).toEqual({ path: "Notes", created: true });
+  expect(await backend.createFolder("Notes")).toEqual({ path: "Notes", created: false });
+});
+
 it("rejects descendants and over-limit moves without changing either tree", async () => {
   const { backend, vault } = fixture;
   await backend.writeNote("Source/One.md", "one");
