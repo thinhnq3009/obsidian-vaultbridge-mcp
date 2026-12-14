@@ -8,6 +8,31 @@ import { OwnerAuthForm } from "./OwnerAuthForm.js";
 afterEach(() => { cleanup(); });
 
 describe("real owner credential forms", () => {
+  it("opens offline recovery help in place and returns to login without enabling recovery", async () => {
+    const user = userEvent.setup();
+    const onSubmit = vi.fn(() => Promise.resolve());
+    const url = window.location.href;
+    render(<OwnerAuthForm mode="login" busy={false} onSubmit={onSubmit} />);
+    const identifier = screen.getByLabelText("Username");
+    await user.type(identifier, "local-owner");
+    const help = screen.getByRole("button", { name: "Need help accessing your vault?" });
+    expect(help).toHaveAttribute("aria-expanded", "false");
+    help.focus();
+    await user.keyboard("{Enter}");
+    const region = screen.getByRole("region", { name: "Local owner recovery" });
+    expect(help).toHaveAttribute("aria-controls", region.id);
+    expect(help).toHaveAttribute("aria-expanded", "true");
+    expect(region).toHaveTextContent("owner-auth --recover-owner");
+    expect(region).toHaveTextContent("10 minutes");
+    expect(screen.queryByLabelText("One-time recovery token")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Back to sign-in" }));
+    expect(region).not.toBeVisible();
+    expect(identifier).toHaveFocus();
+    expect(identifier).toHaveValue("local-owner");
+    expect(window.location.href).toBe(url);
+    expect(onSubmit).not.toHaveBeenCalled();
+  });
+
   it("submits username/password in memory and keeps the password input controlled by the browser", async () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn(() => Promise.resolve());

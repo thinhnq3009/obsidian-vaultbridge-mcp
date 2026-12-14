@@ -60,6 +60,15 @@ try {
   assert.equal(await page.evaluate("localStorage.length + sessionStorage.length"), 0);
   report.flow.push("built private React login served with strict CSP");
 
+  const loginUrl = page.url();
+  await page.getByRole("button", { name: "Need help accessing your vault?" }).click();
+  await page.getByRole("region", { name: "Local owner recovery" }).getByText("owner-auth --recover-owner", { exact: true }).waitFor();
+  assert.equal(await page.locator('input[name="token"]').count(), 0);
+  await page.getByRole("button", { name: "Back to sign-in" }).click();
+  assert.equal(page.url(), loginUrl);
+  assert.equal(await page.getByLabel("Username").evaluate((field) => field.matches(":focus")), true);
+  report.flow.push("offline recovery guidance returns to login without exposing a recovery form");
+
   await page.getByLabel("Username").fill("unknown-owner");
   await page.getByLabel("Password", { exact: true }).fill("wrong-password");
   await page.getByRole("button", { name: "Sign in securely" }).click();

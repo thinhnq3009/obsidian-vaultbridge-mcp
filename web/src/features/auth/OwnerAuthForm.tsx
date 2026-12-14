@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck, UserRound } from "lucide-react";
 import { VBButton, VBCard, VBInput, VBLabel, VBStatus } from "../../components/vb.js";
@@ -29,6 +29,8 @@ function meetsOwnerPasswordPolicy(password: string): boolean {
 
 export function OwnerAuthForm({ mode, busy, cooldownSeconds = 0, error, notice, onSubmit }: OwnerAuthFormProps) {
   const id = useId();
+  const username = useRef<HTMLInputElement>(null);
+  const [showHelp, setShowHelp] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [validationError, setValidationError] = useState("");
   const blocked = busy || cooldownSeconds > 0;
@@ -91,7 +93,7 @@ export function OwnerAuthForm({ mode, busy, cooldownSeconds = 0, error, notice, 
                 <VBLabel htmlFor={`${id}-username`}>Username</VBLabel>
                 <div className="relative">
                   <UserRound className="vb-input-icon" size={18} aria-hidden="true" />
-                  <VBInput id={`${id}-username`} name="username" autoComplete="username" maxLength={254}
+                  <VBInput ref={username} id={`${id}-username`} name="username" autoComplete="username" maxLength={254}
                     required disabled={blocked} className="vb-field-with-icon" aria-describedby={error ? `${id}-error` : undefined} />
                 </div>
               </div>
@@ -138,10 +140,23 @@ export function OwnerAuthForm({ mode, busy, cooldownSeconds = 0, error, notice, 
         {mode === "login" && (
           <div className="vb-auth-footer mt-6">
             <div className="vb-divider">LOCAL OWNER ACCESS</div>
-            <button type="button" className="vb-button vb-button-ghost vb-recovery"
-              onClick={() => { window.location.assign(`/recover${window.location.search}`); }}>
-              Need help accessing your vault?
+            <button type="button" className="vb-button vb-button-ghost vb-recovery" disabled={busy}
+              aria-expanded={showHelp} aria-controls={`${id}-help`}
+              onClick={() => {
+                setShowHelp(!showHelp);
+                if (showHelp) username.current?.focus();
+              }}>
+              {showHelp ? "Back to sign-in" : "Need help accessing your vault?"}
             </button>
+            <section id={`${id}-help`} hidden={!showHelp} aria-labelledby={`${id}-help-title`}
+              className="vb-muted text-left text-sm">
+              <h2 id={`${id}-help-title`} className="font-semibold">Local owner recovery</h2>
+              <p className="mt-2">On the computer running VaultBridge, stop the service. Run the VaultBridge CLI
+                with <code>owner-auth --recover-owner</code> using the same vault and auth directory.</p>
+              <p className="mt-2">Open the local address printed by the CLI. Use the one-time token from the
+                protected file within 10 minutes. Never share it. Recovery signs out all sessions and revokes
+                local client grants.</p>
+            </section>
             <p className="vb-security-note vb-muted flex items-center gap-3 text-xs">
               <ShieldCheck size={26} className="shrink-0" aria-hidden="true" />
               <span>Local-only owner portal.<br />Your vault remains on your device.</span>
