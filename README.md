@@ -210,6 +210,23 @@ Then replace using the returned revision:
 
 New paths use `mode: "create"` and do not need a revision.
 
+### Review a folder before changing it
+
+Use **obsidian_preview_folder_change** with **path** and **operation** (delete
+or move), plus **destination_path** for a move. Review the returned counts
+(files, descendant folders excluding the root, total bytes). Pass the returned
+**tree_revision** as **expected_tree_revision** to **obsidian_move_path** or
+**obsidian_delete_path** (recursive: true) to recheck the approved snapshot
+under the mutation lock. The digest covers source, operation, destination,
+child names, kinds, and file bytes. A mismatch returns CONFLICT before writes.
+Omitting the new guard retains legacy behavior. Preview is read-only, not a
+reservation or a grant: execution still requires normal write permissions,
+and scoped guarded calls additionally need readNote on the relevant paths.
+Filesystem only. Protected/unreadable descendants, aliases, unsupported file
+types, MAX_TREE_ENTRIES, MAX_FILE_SIZE_BYTES, or a 64 MiB aggregate limit
+prevent an incomplete digest. As for other writes, external editors do not
+participate in the lock; avoid concurrent external changes during execution.
+
 ### Check backlinks before moving a Markdown note
 
 `obsidian_backlinks` accepts `path`, optional hypothetical `new_path`, and
