@@ -1,13 +1,13 @@
 # Migrating to Obsidian VaultBridge MCP
 
-The standalone architecture changes the default from Obsidian Local REST API to direct filesystem access. The current package line remains `0.1.0-alpha.*`; the previous source declaration of `1.0.0` was not an approved stable VaultBridge release.
+The standalone architecture changes the default from Obsidian Local REST API to direct filesystem access. The published local package is [v0.1.0](https://github.com/thinhnq3009/obsidian-vaultbridge-mcp/releases/tag/v0.1.0). Older alpha instructions are historical; the previous source declaration of `1.0.0` was not an approved stable VaultBridge release.
 
 ## Package and executable names
 
-- Install `obsidian-vaultbridge-mcp@alpha` explicitly, or pin a reviewed prerelease version.
-- Update MCP client package arguments from `obsidian-local-rest-mcp` to `obsidian-vaultbridge-mcp@alpha`. `npx obsidian-local-rest-mcp` still resolves the separate legacy npm package; adding an alias here cannot redirect that registry name.
-- This package installs both `obsidian-vaultbridge-mcp` and the deprecated `obsidian-local-rest-mcp` executable alias to the same entrypoint. Existing direct executable configurations can keep working after installing the new package. No alias removal is scheduled in this prerelease line.
-- For an explicit legacy executable invocation from the new package: `npx --package=obsidian-vaultbridge-mcp@alpha obsidian-local-rest-mcp --vault /path/to/test-vault`.
+- Pin `obsidian-vaultbridge-mcp@0.1.0` for local use.
+- Update MCP client package arguments from `obsidian-local-rest-mcp` to `obsidian-vaultbridge-mcp@0.1.0`. `npx obsidian-local-rest-mcp` still resolves the separate legacy npm package; adding an alias here cannot redirect that registry name.
+- This package installs both `obsidian-vaultbridge-mcp` and the deprecated `obsidian-local-rest-mcp` executable alias to the same entrypoint. Existing direct executable configurations can keep working after installing the new package. No alias removal is scheduled for this release.
+- For an explicit legacy executable invocation from the new package: `npx --package=obsidian-vaultbridge-mcp@0.1.0 obsidian-local-rest-mcp --vault /path/to/test-vault`.
 - A global install may conflict with an already installed old executable. Remove the legacy global package before installing the new one; do not use `--force` to silently overwrite it.
 - Repository, homepage and issue links now target [obsidian-vaultbridge-mcp](https://github.com/thinhnq3009/obsidian-vaultbridge-mcp). This task does not rename or republish the old npm package.
 - The MCP server handshake now reports the package name/version. Tool names remain unchanged.
