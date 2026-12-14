@@ -3,11 +3,13 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 
 import { assertSupportedNode } from "./runtime.js";
+import { handleInfoCommand } from "./cliInfo.js";
 import { loadConfig } from "./config.js";
 import { startHttpServer } from "./http.js";
 import { createServer } from "./server.js";
 
 async function main() {
+  if (handleInfoCommand(process.argv.slice(2))) return;
   assertSupportedNode();
   if (process.argv[2] === "owner-auth") {
     const { runOwnerCommand } = await import("./auth/cli.js");
