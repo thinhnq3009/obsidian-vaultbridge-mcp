@@ -29,6 +29,18 @@ const inputSchema = z.object({
   section_edits: z.array(sectionEditSchema).max(50).optional(),
 });
 
+function editsFromInput({ frontmatter_updates, section_edits }: Pick<z.infer<typeof inputSchema>, "frontmatter_updates" | "section_edits">) {
+  if ((frontmatter_updates?.length ?? 0) + (section_edits?.length ?? 0) === 0) {
+    throw new VaultError("At least one frontmatter or section edit is required.", { code: "INVALID_QUERY" });
+  }
+  return {
+    frontmatter: (frontmatter_updates ?? []).map(({ field, value, operation, create_if_missing }) =>
+      ({ field, value, operation, createIfMissing: create_if_missing })),
+    sections: (section_edits ?? []).map(({ heading, content, operation, occurrence }) =>
+      ({ heading, content, operation, ...(occurrence ? { occurrence } : {}) })),
+  };
+}
+
 const outputSchema = z.object({
   path: z.string(),
   message: z.string(),
@@ -49,15 +61,7 @@ export const registerApplyNoteEditsTool: ToolRegistrar = (server, backend) => {
     },
     async ({ path, expected_revision, frontmatter_updates, section_edits }) => {
       try {
-        if ((frontmatter_updates?.length ?? 0) + (section_edits?.length ?? 0) === 0) {
-          throw new VaultError("At least one frontmatter or section edit is required.", { code: "INVALID_QUERY" });
-        }
-        const result = await backend.applyNoteEdits(path, expected_revision, {
-          frontmatter: (frontmatter_updates ?? []).map(({ field, value, operation, create_if_missing }) =>
-            ({ field, value, operation, createIfMissing: create_if_missing })),
-          sections: (section_edits ?? []).map(({ heading, content, operation, occurrence }) =>
-            ({ heading, content, operation, ...(occurrence ? { occurrence } : {}) })),
-        });
+        const result = await backend.applyNoteEdits(path, expected_revision, editsFromInput({ frontmatter_updates, section_edits }));
         return successResult(`Applied note edits to ${result.path}.`, {
           path: result.path,
           message: result.message,
@@ -71,4 +75,25 @@ export const registerApplyNoteEditsTool: ToolRegistrar = (server, backend) => {
       }
     },
   );
+};
+
+export const registerPreviewNoteEditsTool: ToolRegistrar = (server, backend) => {
+  server.registerTool("obsidian_preview_note_edits", {
+    title: "Preview Obsidian Note Edits",
+    description: "Read-only diff of ordered frontmatter and section edits. The original revision is not reserved; apply separately after review. The managed timestamp is illustrative.",
+    inputSchema: inputSchema.extend({ max_chars: z.number().int().min(1).max(100_000).default(12_000) }),
+    outputSchema: z.object({
+      path: z.string(), revision: z.string(), changed: z.boolean(),
+      diff: z.string(), truncated: z.boolean(), timestamp_at_apply: z.boolean(),
+    }),
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  }, async (input) => {
+    try {
+      if (!backend.previewNoteEdits) throw new VaultError("Note edit preview requires filesystem mode.", { code: "UNSUPPORTED_CAPABILITY" });
+      const { timestampAtApply, ...preview } = await backend.previewNoteEdits(input.path, input.expected_revision, editsFromInput(input), input.max_chars);
+      return successResult(preview.truncated ? "Partial diff only; review before applying." : "Note preview, no changes written.", {
+        ...preview, timestamp_at_apply: timestampAtApply,
+      });
+    } catch (error) { return errorResult(error); }
+  });
 };
