@@ -36,6 +36,23 @@ Release availability and provenance are recorded on [npm](https://www.npmjs.com/
 
 The default transport is STDIO. Obsidian, API keys, certificates, and REST endpoints are not required.
 
+## Read-only startup diagnostics (source checkout, unreleased)
+
+After `npm ci` and `npm run build`, run `node dist/index.js --help` or
+`node dist/index.js --version` without a vault. Both executable aliases use
+this entrypoint. To validate a configuration without launching MCP:
+
+```bash
+node dist/index.js check-config --vault "/path/to/My Vault"
+```
+
+The JSON result reports the Node version and support status, backend, vault
+setting source and any configuration error, not path values or credentials.
+Exit status is 0 for a valid configuration and 1 for errors. The check uses
+the normal settings precedence and inspects directory metadata/access, not
+note content. It never builds an index, writes a cache, opens an owner DB or
+tests a remote connection. Success is not a full runtime or permissions test.
+
 ## OAuth development (source checkout)
 
 The published `0.1.0` CLI still defaults to STDIO. On the source `develop`
