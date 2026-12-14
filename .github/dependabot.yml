@@ -4,6 +4,13 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      better-auth-runtime:
+        patterns:
+          - "better-auth"
+          - "@better-auth/cimd"
+          - "@better-auth/mcp"
+          - "@better-auth/oauth-provider"
   - package-ecosystem: github-actions
     directory: /
     schedule:

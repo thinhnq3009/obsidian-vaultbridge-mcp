@@ -32,6 +32,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: node -e "if (process.versions.node !== '${{ matrix.node }}') process.exit(1)"
+      - run: node scripts/check-auth-deps.mjs
       - run: npm ci
       - run: npm ci --prefix scripts/spikes/better-auth-sdk-v2
       - run: npm --prefix scripts/spikes/better-auth-sdk-v2 run smoke
@@ -52,6 +53,7 @@ jobs:
         with:
           node-version: 24.22.1
           cache: npm
+      - run: node scripts/check-auth-deps.mjs
       - run: npm ci --ignore-scripts
       - run: npm audit --omit=dev --audit-level=high
       - run: npm audit --audit-level=high
