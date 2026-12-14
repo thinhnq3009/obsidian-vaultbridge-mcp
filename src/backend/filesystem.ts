@@ -16,6 +16,7 @@ import { normalizeVaultPathInput, VaultError } from "../types.js";
 import { VaultAccessPolicy } from "./accessPolicy.js";
 import { agentEditField, prepareAgentEdit } from "./agentEditTimestamp.js";
 import { parseMetadata, patchFrontmatterContent, patchHeadingContent } from "./markdown.js";
+import { unifiedPreview } from "./unifiedPreview.js";
 import { ensurePrivateDirectory } from "./privateCache.js";
 import { VaultSearchService } from "./search.js";
 import type { BackendCapabilities, BackendStatus, NoteEdits, NoteEditsResult, PathStat, SearchQuery, SearchResponse, VaultBackend, WriteOptions } from "./types.js";
@@ -276,11 +277,11 @@ export class FilesystemVaultBackend implements VaultBackend {
     return { path: note.path ?? normalizeVaultPathInput(input), ...metadata, stat: { ctime: stat.ctimeMs, mtime: stat.mtimeMs, size: stat.size }, ...(note.revision ? { revision: note.revision } : {}) };
   }
 
-  public async applyNoteEdits(input: string, expectedRevision: string, edits: NoteEdits): Promise<NoteEditsResult> {
+  private noteTransform(input: string, edits: NoteEdits) {
     if (!input.toLowerCase().endsWith(".md")) throw new VaultError("Atomic note edits require a Markdown (.md) file.", { code: "INVALID_PATH" });
     if (edits.frontmatter.length + edits.sections.length === 0) throw new VaultError("At least one edit is required.", { code: "INVALID_QUERY" });
 
-    const result = await this.updateTextFile(input, expectedRevision, (current) => {
+    return (current: string) => {
       let next = current;
       for (const edit of edits.frontmatter) {
         if (!edit.field.trim() || edit.field.split(".").some((part) => !part.trim())) {
@@ -295,7 +296,29 @@ export class FilesystemVaultBackend implements VaultBackend {
         next = patchHeadingContent(next, edit.heading, edit.content, edit.operation, edit.occurrence);
       }
       return next;
-    }, "Note edits applied successfully.");
+    };
+  }
+
+  public async previewNoteEdits(input: string, expectedRevision: string, edits: NoteEdits, maxChars: number) {
+    const transform = this.noteTransform(input, edits);
+    // Deliberately use the read policy, never a write-authorized read/modify/write.
+    const note = await this.readNote(input);
+    const revision = revisionForContent(note.content);
+    if (revision !== note.revision || note.content.includes("\0")) {
+      throw new VaultError("This operation requires UTF-8 text without NUL bytes.", { code: "INVALID_ENCODING" });
+    }
+    requireRevision(expectedRevision, revision);
+    const next = this.prepareWrite(input, transform(note.content), note.content);
+    const changed = next !== note.content;
+    return {
+      path: note.path ?? input, revision, changed,
+      ...unifiedPreview(note.path ?? input, note.content, next, maxChars),
+      timestampAtApply: changed && (this.config.autoAgentEditAt ?? true),
+    };
+  }
+
+  public async applyNoteEdits(input: string, expectedRevision: string, edits: NoteEdits): Promise<NoteEditsResult> {
+    const result = await this.updateTextFile(input, expectedRevision, this.noteTransform(input, edits), "Note edits applied successfully.");
 
     return {
       ...result,

@@ -193,6 +193,17 @@ Then replace using the returned revision:
 
 New paths use `mode: "create"` and do not need a revision.
 
+### Preview a single edit plan before applying
+
+Call `obsidian_preview_note_edits` with the same input as the apply example below.
+On the filesystem backend it needs read access, not write access. It returns the
+original `revision`, `changed`, a zero-context unified `diff`, and `truncated`. Set `max_chars`
+(default 12,000, maximum 100,000 UTF-16 units) to bound the diff. A truncated diff
+is incomplete. If `timestamp_at_apply` is true the shown server-managed stamp is
+illustrative: the actual timestamp is set on apply. Preview neither writes nor
+reserves the revision. After review, call the separate apply tool with the
+same edits and original revision; a concurrent change will conflict.
+
 ### Atomic multi-edit of one note (OBS-005)
 
 `obsidian_apply_note_edits` applies several frontmatter updates and heading-section
