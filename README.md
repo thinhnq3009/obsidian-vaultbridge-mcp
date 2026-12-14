@@ -207,6 +207,19 @@ with the watcher off, rebuild the index first after external changes.
 `truncated` signals the result, scan (20 search pages), or source-text (8 MiB)
 budget was reached. Do not assume an incomplete report proves no impact.
 
+### Recover from a partial batch
+
+`obsidian_write_notes_bulk` writes in order and stops on the first error. Use
+`receipt_on_error: true` to retain `isError` plus a structured receipt:
+`written` and `count` describe successful calls, `failed` describes the stopping
+item (zero-based `index`, permitted `path`, code and commit outcome), and
+`unattempted` counts later items. Preflight errors have no item index and
+leave the whole batch unattempted. A stopping item can itself be `committed`
+(e.g. search synchronization failed); inspect the current revision on this
+or an `unknown` outcome before deciding what to retry. The server never
+automatically retries or rolls back a partially completed batch. Without this
+flag the original error response is unchanged.
+
 ### Preview a single edit plan before applying
 
 Call `obsidian_preview_note_edits` with the same input as the apply example below.
