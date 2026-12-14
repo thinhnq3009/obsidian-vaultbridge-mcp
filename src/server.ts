@@ -9,6 +9,7 @@ import { FilesystemVaultBackend } from "./backend/filesystem.js";
 import { LocalRestBackend } from "./backend/localRest.js";
 import type { VaultBackend } from "./backend/types.js";
 import { toolRegistrars } from "./tools/index.js";
+import { toolAnnotations } from "./tools/annotations.js";
 import type { AppConfig } from "./types.js";
 
 export type ApplicationContext = { backend: VaultBackend; close(): Promise<void> };
@@ -26,7 +27,7 @@ type McpServerOptions = { colorfulLogs?: boolean; requestScoped?: boolean };
 export function createMcpServer(backend: VaultBackend, options: McpServerOptions = {}) {
   const { name, version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { name: string; version: string };
   const server = new McpServer({ name, version });
-  installToolCallLogging(server, { ...options, requestScoped: backend.requestScoped === true }, backend);
+  installToolRegistration(server, { ...options, requestScoped: backend.requestScoped === true }, backend);
   for (const registerTool of toolRegistrars) registerTool(server, backend);
   return server;
 }
@@ -36,9 +37,13 @@ export async function createServer(config: AppConfig, options: { application?: A
   return { server: createMcpServer(application.backend, { colorfulLogs: config.colorfulLogs }), backend: application.backend, application };
 }
 
-function installToolCallLogging(server: McpServer, options: McpServerOptions, backend: VaultBackend): void {
+function installToolRegistration(server: McpServer, options: McpServerOptions, backend: VaultBackend): void {
   const registerTool = server.registerTool.bind(server);
-  server.registerTool = ((name, config, callback) => registerTool(name, config, wrapToolCallback(name, callback, options, backend))) as McpServer["registerTool"];
+  server.registerTool = ((name, config, callback) => registerTool(
+    name,
+    { ...config, annotations: { ...config.annotations, ...toolAnnotations(name) } },
+    wrapToolCallback(name, callback, options, backend),
+  )) as McpServer["registerTool"];
 }
 
 function wrapToolCallback<InputArgs extends ToolInputSchema>(toolName: string, callback: ToolCallback<InputArgs>, options: McpServerOptions, backend: VaultBackend): ToolCallback<InputArgs> {
