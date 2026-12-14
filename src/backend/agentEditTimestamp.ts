@@ -3,6 +3,8 @@ import { isDeepStrictEqual } from "node:util";
 import { isMap, isNode, isScalar, parseDocument, visit } from "yaml";
 
 import { VaultError } from "../types.js";
+import { exactNumber } from "./exactNumber.js";
+import { splitFrontmatter } from "./frontmatterBlock.js";
 
 export const agentEditField = "agents_edit_at";
 
@@ -22,14 +24,7 @@ export function prepareAgentEdit(content: string, previous: string | undefined, 
 }
 
 function frontmatter(content: string) {
-  const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const source = content.slice(bom.length);
-  const newline = source.includes("\r\n") ? "\r\n" : "\n";
-  const match = /^(---[ \t]*\r?\n)([\s\S]*?)^---[ \t]*(?:\r?\n|$)/mu.exec(source);
-  // A thematic break elsewhere in the body is not frontmatter.
-  const block = match?.index === 0 ? match : null;
-  if (!block && /^---[ \t]*(?:\r?\n|$)/u.test(source)) invalid("Unclosed YAML frontmatter.");
-  const yaml = block?.[2] ?? "";
+  const { bom, source, newline, block, yaml, body } = splitFrontmatter(content);
   // Check uniqueness after lossless normalization, rather than letting rounded
   // parser numbers decide which keys are equal.
   const document = parseDocument(yaml, { keepSourceTokens: true, intAsBigInt: true, uniqueKeys: false });
@@ -71,7 +66,7 @@ function frontmatter(content: string) {
   if (properties instanceof Map) properties.delete(agentEditField);
   return {
     bom,
-    body: block ? source.slice(block[0].length) : source,
+    body,
     properties: properties ?? new Map(),
     managed: rawManaged,
     set(raw: string): string {
@@ -92,23 +87,6 @@ function frontmatter(content: string) {
       return bom + source.slice(0, start) + updated + source.slice(start + yaml.length);
     },
   };
-}
-
-// A distinct type keeps numbers separate from user strings/maps. A decimal
-// coefficient and exponent avoid both IEEE-754 rounding and expanding 1e999999.
-class ExactYamlNumber {
-  constructor(readonly coefficient: string, readonly exponent: bigint) {}
-}
-
-function exactNumber(source: string): ExactYamlNumber | undefined {
-  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/u.exec(source.replace(/_/gu, ""));
-  if (!match || !(match[2] || match[3])) return undefined;
-  const fraction = match[3] ?? "";
-  const digits = `${match[2]}${fraction}`.replace(/^0+/u, "");
-  if (!digits) return new ExactYamlNumber(match[1] === "-" ? "-0" : "0", 0n);
-  const coefficient = digits.replace(/0+$/u, "");
-  const exponent = BigInt(match[4] ?? "0") - BigInt(fraction.length) + BigInt(digits.length - coefficient.length);
-  return new ExactYamlNumber(`${match[1] === "-" ? "-" : ""}${coefficient}`, exponent);
 }
 
 function validated(content: string): string {
