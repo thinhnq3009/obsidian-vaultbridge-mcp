@@ -1,11 +1,11 @@
 import { z } from "zod";
 
-import { vaultPathSchema } from "../types.js";
+import { noteEditPathSchema } from "./noteEditPath.js";
 import type { ToolRegistrar } from "./common.js";
 import { errorResult, successResult } from "./common.js";
 
 const inputSchema = z.object({
-  path: vaultPathSchema.describe("Relative markdown file path inside the vault."),
+  path: noteEditPathSchema.describe("Relative markdown file path inside the vault."),
   content: z.string().describe("Full note content to write."),
   mode: z.enum(["create", "replace"]).default("create").describe("Create a new note or replace an existing note."),
   overwrite: z.boolean().optional().describe("Compatibility alias for mode=replace."),
