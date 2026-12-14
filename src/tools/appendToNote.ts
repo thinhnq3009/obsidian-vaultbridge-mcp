@@ -1,11 +1,11 @@
 import { z } from "zod";
 
-import { vaultPathSchema } from "../types.js";
+import { noteEditPathSchema } from "./noteEditPath.js";
 import type { ToolRegistrar } from "./common.js";
 import { errorResult, successResult } from "./common.js";
 
 const inputSchema = z.object({
-  path: vaultPathSchema.describe("Relative markdown file path inside the vault."),
+  path: noteEditPathSchema.describe("Relative markdown file path inside the vault."),
   content: z.string().min(1, "content is required").describe("Content to append to the end of the note."),
   expected_revision: z.string().min(1).describe("Revision returned by the latest read."),
 });

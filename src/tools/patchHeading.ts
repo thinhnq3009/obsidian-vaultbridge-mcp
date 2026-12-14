@@ -1,11 +1,12 @@
 import { z } from "zod";
 
-import { patchOperationSchema, vaultPathSchema } from "../types.js";
+import { patchOperationSchema } from "../types.js";
+import { noteEditPathSchema } from "./noteEditPath.js";
 import type { ToolRegistrar } from "./common.js";
 import { errorResult, successResult } from "./common.js";
 
 const inputSchema = z.object({
-  path: vaultPathSchema.describe("Relative markdown file path inside the vault."),
+  path: noteEditPathSchema.describe("Relative markdown file path inside the vault."),
   heading: z.string().min(1, "heading is required").describe("Heading text to patch."),
   content: z.string().describe("Content to apply to the target heading."),
   operation: patchOperationSchema.default("append").describe("How to update the selected heading section."),
