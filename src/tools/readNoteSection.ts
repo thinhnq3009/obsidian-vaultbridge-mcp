@@ -31,7 +31,6 @@ export const registerReadNoteSectionTool: ToolRegistrar = (server, backend) => {
       description: "Read an exact Markdown section body through the next heading of equal or lower level. Includes nested headings; ignores code-fence pseudo-headings. Source line bounds describe the full body before truncation.",
       inputSchema,
       outputSchema,
-      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true },
     },
     async ({ path, heading, occurrence, max_chars: maxChars }) => {
       try {
