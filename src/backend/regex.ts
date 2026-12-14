@@ -15,7 +15,8 @@ try {
   const regex = new RegExp(workerData.pattern, workerData.caseSensitive ? "u" : "iu");
   const matches = [];
   for (let index = 0; index < workerData.contents.length; index++) {
-    if (regex.test(workerData.contents[index])) matches.push(index);
+    const hit = regex.exec(workerData.contents[index]);
+    if (hit) matches.push([index, hit.index]);
   }
   parentPort.postMessage({ matches });
 } catch {
@@ -25,7 +26,7 @@ try {
 `;
 
 /** Evaluate an entire query under one deadline, never on the server event loop. */
-export async function matchRegex(pattern: string, caseSensitive: boolean, contents: string[]): Promise<Set<number>> {
+export async function matchRegex(pattern: string, caseSensitive: boolean, contents: string[]): Promise<Map<number, number>> {
   // Preserve the existing syntax restrictions as an inexpensive early rejection.
   // They are not a ReDoS guarantee: the worker deadline enforces that boundary.
   if (pattern.length > MAX_PATTERN_LENGTH || /\\[1-9]|\(\?<([=!])|\(\?<[A-Za-z]/u.test(pattern)
@@ -39,25 +40,25 @@ export async function matchRegex(pattern: string, caseSensitive: boolean, conten
     if (bytes > MAX_INPUT_BYTES) throw invalidQuery("Regex search exceeds 16 MiB of candidate content. Narrow the query with filters.");
   }
 
-  return new Promise<Set<number>>((resolve, reject) => {
+  return new Promise<Map<number, number>>((resolve, reject) => {
     const worker = new Worker(WORKER_SOURCE, {
       eval: true,
       workerData: { pattern, caseSensitive, contents },
       resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 8, stackSizeMb: 2 },
     });
     let settled = false;
-    const finish = (matches: number[] | undefined, error?: VaultError) => {
+    const finish = (matches: Array<[number, number]> | undefined, error?: VaultError) => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
       // Release the queue only after the worker is stopped, including on timeout.
       void worker.terminate().then(() => {
         if (error) reject(error);
-        else resolve(new Set(matches));
+        else resolve(new Map(matches));
       }, () => { reject(invalidQuery("Regex worker could not be stopped.")); });
     };
     const timer = setTimeout(() => { finish(undefined, invalidQuery("Regex search exceeded its 1000 ms execution budget. Simplify the expression or narrow the query.")); }, TIMEOUT_MS);
-    worker.once("message", (result: { matches?: number[]; invalid?: boolean }) => {
+    worker.once("message", (result: { matches?: Array<[number, number]>; invalid?: boolean }) => {
       if (result.invalid || !result.matches) finish(undefined, invalidQuery("Invalid or unsupported regular expression."));
       else finish(result.matches);
     });
