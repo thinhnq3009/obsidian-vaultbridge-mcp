@@ -203,7 +203,8 @@ New paths use `mode: "create"` and do not need a revision.
   and re-read the revision before editing. A UTF-8 BOM, CRLF and a literal
   replacement character (U+FFFD) are valid.
 
-Semantic Canvas edits retain extension fields on surviving
+Frontmatter patches preserve untouched numeric tokens, including long IDs and
+nested decimals. Semantic Canvas edits retain extension fields on surviving
 objects and reject numeric values that cannot round-trip losslessly.
 
 ### Atomic multi-edit of one note (OBS-005)
