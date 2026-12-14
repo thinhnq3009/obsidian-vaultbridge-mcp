@@ -129,6 +129,19 @@ describe("loadConfig", () => {
 });
 
 describe("parseCliArgs", () => {
+  it.each(["C:/Ghi chú/Team=Blue=01", "D:\\Tài liệu\\Dự án=A B", "/tmp/Đội xanh=1=="])(
+    "preserves the entire inline path %s", (vault) => {
+      const inline = parseCliArgs([`--vault=${vault}`]);
+      expect(inline).toEqual({ VAULT_PATH: vault });
+      expect(inline).toEqual(parseCliArgs(["--vault", vault]));
+    },
+  );
+
+  it("keeps equals signs in repeated paths without consuming boolean options", () => {
+    expect(parseCliArgs(["--read-path=A=B", "--read-path", "C=D", "--read-only", "--write-path=E==", "--auto-agent-edit-at=false"]))
+      .toEqual({ READ_PATHS: "A=B,C=D", WRITE_PATHS: "E==", READ_ONLY: "true", AUTO_AGENT_EDIT_AT: "false" });
+  });
+
   it("supports standalone flags and repeated scopes", () => {
     expect(parseCliArgs(["--vault", "C:/Vault", "--read-only", "--read-path=Notes", "--read-path", "Projects", "--index-mode=indexed", "--watch-mode", "off"])).toEqual({
       VAULT_PATH: "C:/Vault", READ_ONLY: "true", READ_PATHS: "Notes,Projects", INDEX_MODE: "indexed", WATCH_MODE: "off",

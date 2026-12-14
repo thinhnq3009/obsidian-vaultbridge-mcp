@@ -19,6 +19,7 @@ import { openAuthStorage } from "../src/auth/storage.js";
 import { createRequestBackend } from "../src/backend/authorized.js";
 import { VaultAccessPolicy } from "../src/backend/accessPolicy.js";
 import { FilesystemVaultBackend } from "../src/backend/filesystem.js";
+import { VaultSearchService } from "../src/backend/search.js";
 import { LocalRestBackend } from "../src/backend/localRest.js";
 import type { VaultBackend } from "../src/backend/types.js";
 import { createMcpServer } from "../src/server.js";
@@ -248,6 +249,20 @@ describe("request-scoped backend enforcement", () => {
     grants.revoke("grant-A");
     await expect(read(request)).rejects.toMatchObject({ code: "ACCESS_DENIED" });
     await expect(search(request)).rejects.toMatchObject({ code: "ACCESS_DENIED" });
+  });
+
+  it("preserves only a safe commit marker after an authorized append fails to refresh search", async () => {
+    grants.put(grant("A", "Notes", [...pathActions]));
+    const request = scoped();
+    const note = await read(request);
+    vi.spyOn(VaultSearchService.prototype, "synchronize").mockRejectedValueOnce(new Error("internal sync diagnostics"));
+    const append = run(request, "obsidian_append_to_note", () => request.appendToNote("Notes/A.md", " updated", note.revision));
+    await expect(append).rejects.toMatchObject({
+      code: "INDEX_ERROR", message: "Write committed; check the current revision.", details: { committed: true },
+    });
+    const caught: unknown = await append.catch((error: unknown) => error);
+    expect(JSON.stringify(caught)).not.toMatch(/internal sync diagnostics|A\.md/u);
+    expect((await backend.readNote("Notes/A.md")).content).toBe(note.content + " updated");
   });
 
   it("rechecks revocation after reading bytes, before returning a body", async () => {
@@ -744,4 +759,17 @@ describe("AUTH-004 tool-level no-op revalidation", () => {
     const failure = new Error("Trusted callback failed");
     await expect(run(request, "obsidian_read_note", () => Promise.reject(failure))).rejects.toBe(failure);
   });
+});
+
+it("returns a sanitized encoding error to an authorized writer and leaves legacy bytes unchanged", async () => {
+  const target = "Secret/Imported.md";
+  const contents = Buffer.concat([Buffer.from("Legacy-note-marker"), Buffer.from([0xe9])]);
+  await fs.writeFile(path.join(vault, target), contents);
+  const revision = createHash("sha256").update(contents).digest("hex");
+  const request = scoped(context("B"));
+  const failure = await run(request, "obsidian_append_to_note", () => request.appendToNote(target, "!", "sha256:" + revision))
+    .then(() => undefined, (error: unknown) => error);
+  expect(failure).toMatchObject({ code: "INVALID_ENCODING", details: undefined });
+  expect(String(failure)).not.toMatch(/Imported|Legacy-note-marker|sha256:/u);
+  expect(await fs.readFile(path.join(vault, target))).toEqual(contents);
 });
