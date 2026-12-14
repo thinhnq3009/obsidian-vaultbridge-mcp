@@ -203,6 +203,9 @@ New paths use `mode: "create"` and do not need a revision.
   and re-read the revision before editing. A UTF-8 BOM, CRLF and a literal
   replacement character (U+FFFD) are valid.
 
+Semantic Canvas edits retain extension fields on surviving
+objects and reject numeric values that cannot round-trip losslessly.
+
 ### Atomic multi-edit of one note (OBS-005)
 
 `obsidian_apply_note_edits` applies several frontmatter updates and heading-section
