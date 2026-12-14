@@ -36,6 +36,23 @@ Release availability and provenance are recorded on [npm](https://www.npmjs.com/
 
 The default transport is STDIO. Obsidian, API keys, certificates, and REST endpoints are not required.
 
+## Read-only startup diagnostics (source checkout, unreleased)
+
+After `npm ci` and `npm run build`, run `node dist/index.js --help` or
+`node dist/index.js --version` without a vault. Both executable aliases use
+this entrypoint. To validate a configuration without launching MCP:
+
+```bash
+node dist/index.js check-config --vault "/path/to/My Vault"
+```
+
+The JSON result reports the Node version and support status, backend, vault
+setting source and any configuration error, not path values or credentials.
+Exit status is 0 for a valid configuration and 1 for errors. The check uses
+the normal settings precedence and inspects directory metadata/access, not
+note content. It never builds an index, writes a cache, opens an owner DB or
+tests a remote connection. Success is not a full runtime or permissions test.
+
 ## OAuth development (source checkout)
 
 The published `0.1.0` CLI still defaults to STDIO. On the source `develop`
@@ -194,6 +211,81 @@ Then replace using the returned revision:
 ```
 
 New paths use `mode: "create"` and do not need a revision.
+
+### Review a folder before changing it
+
+Use **obsidian_preview_folder_change** with **path** and **operation** (delete
+or move), plus **destination_path** for a move. Review the returned counts
+(files, descendant folders excluding the root, total bytes). Pass the returned
+**tree_revision** as **expected_tree_revision** to **obsidian_move_path** or
+**obsidian_delete_path** (recursive: true) to recheck the approved snapshot
+under the mutation lock. The digest covers source, operation, destination,
+child names, kinds, and file bytes. A mismatch returns CONFLICT before writes.
+Omitting the new guard retains legacy behavior. Preview is read-only, not a
+reservation or a grant: execution still requires normal write permissions,
+and scoped guarded calls additionally need readNote on the relevant paths.
+Filesystem only. Protected/unreadable descendants, aliases, unsupported file
+types, MAX_TREE_ENTRIES, MAX_FILE_SIZE_BYTES, or a 64 MiB aggregate limit
+prevent an incomplete digest. As for other writes, external editors do not
+participate in the lock; avoid concurrent external changes during execution.
+
+### Check backlinks before moving a Markdown note
+
+`obsidian_backlinks` accepts `path`, optional hypothetical `new_path`, and
+`limit` (1–100, default 30). It reports incoming wiki/Markdown links and embeds
+by source path and one-based line and column. Wiki aliases and anchors do not
+change the note target. Short wiki links are flagged for review when a basename
+is ambiguous in the visible set. Markdown paths are source-relative and
+percent-decoded. Neither files nor links are rewritten; a proposed path is
+only compared lexically, not checked for availability. Both search and note
+read permissions apply. This filesystem report follows search freshness;
+with the watcher off, rebuild the index first after external changes.
+`truncated` signals the result, scan (20 search pages), or source-text (8 MiB)
+budget was reached. Do not assume an incomplete report proves no impact.
+
+### Recover from a partial batch
+
+`obsidian_write_notes_bulk` writes in order and stops on the first error. Use
+`receipt_on_error: true` to retain `isError` plus a structured receipt:
+`written` and `count` describe successful calls, `failed` describes the stopping
+item (zero-based `index`, permitted `path`, code and commit outcome), and
+`unattempted` counts later items. Preflight errors have no item index and
+leave the whole batch unattempted. A stopping item can itself be `committed`
+(e.g. search synchronization failed); inspect the current revision on this
+or an `unknown` outcome before deciding what to retry. The server never
+automatically retries or rolls back a partially completed batch. Without this
+flag the original error response is unchanged.
+
+### Preview a single edit plan before applying
+
+Call `obsidian_preview_note_edits` with the same input as the apply example below.
+On the filesystem backend it needs read access, not write access. It returns the
+original `revision`, `changed`, a zero-context unified `diff`, and `truncated`. Set `max_chars`
+(default 12,000, maximum 100,000 UTF-16 units) to bound the diff. A truncated diff
+is incomplete. If `timestamp_at_apply` is true the shown server-managed stamp is
+illustrative: the actual timestamp is set on apply. Preview neither writes nor
+reserves the revision. After review, call the separate apply tool with the
+same edits and original revision; a concurrent change will conflict.
+
+### Editing safely (source checkout)
+
+- MCP note writes, bulk writes, appends and heading/frontmatter patches accept
+  `.md`, `.markdown` and `.txt`. Atomic multi-edits require `.md`. Use Canvas
+  tools for `.canvas` and file-management tools for binary attachments.
+  `obsidian_stat_path` reports raw file revisions without parsing non-`.md`
+  attachments as Markdown.
+- `INVALID_ENCODING` means the file was not changed. Convert legacy text to
+  UTF-8 separately, remove NULs or unpaired surrogates from the proposed text,
+  and re-read the revision before editing. A UTF-8 BOM, CRLF and a literal
+  replacement character (U+FFFD) are valid.
+- `CLEANUP_ERROR` means the file **was committed** but staging cleanup failed.
+  Read the current file and revision; do not replay the write blindly. Search
+  synchronization still runs. If that also fails, the committed `INDEX_ERROR`
+  takes precedence and the search index needs rebuilding.
+
+Frontmatter patches preserve untouched numeric tokens, including long IDs and
+nested decimals. Semantic Canvas edits retain extension fields on surviving
+objects and reject numeric values that cannot round-trip losslessly.
 
 ### Atomic multi-edit of one note (OBS-005)
 

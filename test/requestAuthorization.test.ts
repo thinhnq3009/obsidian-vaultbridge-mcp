@@ -19,6 +19,7 @@ import { openAuthStorage } from "../src/auth/storage.js";
 import { createRequestBackend } from "../src/backend/authorized.js";
 import { VaultAccessPolicy } from "../src/backend/accessPolicy.js";
 import { FilesystemVaultBackend } from "../src/backend/filesystem.js";
+import { VaultSearchService } from "../src/backend/search.js";
 import { LocalRestBackend } from "../src/backend/localRest.js";
 import type { VaultBackend } from "../src/backend/types.js";
 import { createMcpServer } from "../src/server.js";
@@ -32,13 +33,13 @@ let db: DatabaseSync;
 let grants: SqliteGrantStore;
 const resource = "https://vault.example.test/mcp";
 const tools = [
-  "obsidian_list_files", "obsidian_read_note", "obsidian_read_note_section", "obsidian_read_note_metadata",
+  "obsidian_list_files", "obsidian_read_note", "obsidian_read_note_section", "obsidian_read_note_metadata", "obsidian_backlinks",
   "obsidian_read_canvas", "obsidian_write_note", "obsidian_write_notes_bulk", "obsidian_create_canvas",
-  "obsidian_update_canvas", "obsidian_delete_canvas", "obsidian_append_to_note", "obsidian_apply_note_edits",
+  "obsidian_update_canvas", "obsidian_delete_canvas", "obsidian_append_to_note", "obsidian_apply_note_edits", "obsidian_preview_note_edits",
   "obsidian_patch_heading", "obsidian_patch_frontmatter", "obsidian_search", "obsidian_search_content_advanced",
   "obsidian_add_canvas_node", "obsidian_update_canvas_node", "obsidian_remove_canvas_node",
   "obsidian_add_canvas_edge", "obsidian_update_canvas_edge", "obsidian_remove_canvas_edge",
-  "obsidian_move_path", "obsidian_rename_path", "obsidian_delete_path", "obsidian_stat_path", "obsidian_tree",
+  "obsidian_preview_folder_change", "obsidian_move_path", "obsidian_rename_path", "obsidian_delete_path", "obsidian_stat_path", "obsidian_tree",
   "obsidian_create_folder", "obsidian_backend_status", "obsidian_vault_health", "obsidian_rebuild_search_index",
   "obsidian_get_active_file", "obsidian_open_file",
 ];
@@ -216,9 +217,11 @@ describe("request-scoped backend enforcement", () => {
     writeFile: (b: VaultBackend) => b.writeFile("Notes/Bad.canvas", "{}"),
     preflightWriteNotes: (b: VaultBackend) => b.preflightWriteNotes!(["Notes/Bad.md"]),
     appendToNote: (b: VaultBackend) => b.appendToNote("Notes/A.md", "bad", "revision"),
+    previewFolderChange: (b: VaultBackend) => b.previewFolderChange!("Secret"),
     deletePath: (b: VaultBackend) => b.deletePath("Notes/A.md", { expectedRevision: "revision" }),
     createFolder: (b: VaultBackend) => b.createFolder("Notes/New"),
     movePath: (b: VaultBackend) => b.movePath("Notes/A.md", "Secret/A.md"),
+    previewNoteEdits: (b: VaultBackend) => b.previewNoteEdits!("Secret/A.md", "revision", { frontmatter: [], sections: [{ heading: "H", content: "X", operation: "replace" }] }, 100),
     applyNoteEdits: (b: VaultBackend) => b.applyNoteEdits("Notes/A.md", "revision", { frontmatter: [], sections: [] }),
     patchHeading: (b: VaultBackend) => b.patchHeading("Notes/A.md", "Heading", "bad", "append"),
     patchFrontmatter: (b: VaultBackend) => b.patchFrontmatter("Notes/A.md", "a", "b", "replace", true),
@@ -247,6 +250,20 @@ describe("request-scoped backend enforcement", () => {
     grants.revoke("grant-A");
     await expect(read(request)).rejects.toMatchObject({ code: "ACCESS_DENIED" });
     await expect(search(request)).rejects.toMatchObject({ code: "ACCESS_DENIED" });
+  });
+
+  it("preserves only a safe commit marker after an authorized append fails to refresh search", async () => {
+    grants.put(grant("A", "Notes", [...pathActions]));
+    const request = scoped();
+    const note = await read(request);
+    vi.spyOn(VaultSearchService.prototype, "synchronize").mockRejectedValueOnce(new Error("internal sync diagnostics"));
+    const append = run(request, "obsidian_append_to_note", () => request.appendToNote("Notes/A.md", " updated", note.revision));
+    await expect(append).rejects.toMatchObject({
+      code: "INDEX_ERROR", message: "Write committed; check the current revision.", details: { committed: true },
+    });
+    const caught: unknown = await append.catch((error: unknown) => error);
+    expect(JSON.stringify(caught)).not.toMatch(/internal sync diagnostics|A\.md/u);
+    expect((await backend.readNote("Notes/A.md")).content).toBe(note.content + " updated");
   });
 
   it("rechecks revocation after reading bytes, before returning a body", async () => {
@@ -573,6 +590,7 @@ describe("MCP tool family integration", () => {
       obsidian_read_note: note,
       obsidian_read_note_section: { ...note, heading: "Heading" },
       obsidian_read_note_metadata: note,
+      obsidian_backlinks: note,
       obsidian_read_canvas: canvas,
       obsidian_write_note: { path: "Notes/New.md", content: "bad" },
       obsidian_write_notes_bulk: { files: [{ path: "Notes/New.md", content: "bad" }] },
@@ -580,6 +598,7 @@ describe("MCP tool family integration", () => {
       obsidian_update_canvas: { ...canvas, nodes: [] },
       obsidian_delete_canvas: canvas,
       obsidian_append_to_note: { ...note, content: "bad" },
+      obsidian_preview_note_edits: { ...note, section_edits: [{ heading: "Heading", content: "review" }] },
       obsidian_apply_note_edits: { ...note, section_edits: [{ heading: "Heading", content: "bad" }] },
       obsidian_patch_heading: { ...note, heading: "Heading", content: "bad" },
       obsidian_patch_frontmatter: { ...note, field: "kind", value: "bad" },
@@ -591,6 +610,7 @@ describe("MCP tool family integration", () => {
       obsidian_add_canvas_edge: { ...canvas, edge: { id: "e", fromNode: "n1", toNode: "n2" } },
       obsidian_update_canvas_edge: { ...canvas, edge_id: "e", updates: { label: "bad" } },
       obsidian_remove_canvas_edge: { ...canvas, edge_id: "e" },
+      obsidian_preview_folder_change: { path: "Notes", operation: "delete" },
       obsidian_move_path: { source_path: "Notes/A.md", destination_path: "Notes/Moved.md", expected_revision: "revision" },
       obsidian_rename_path: { ...note, new_name: "A.md" },
       obsidian_delete_path: note,
@@ -741,4 +761,17 @@ describe("AUTH-004 tool-level no-op revalidation", () => {
     const failure = new Error("Trusted callback failed");
     await expect(run(request, "obsidian_read_note", () => Promise.reject(failure))).rejects.toBe(failure);
   });
+});
+
+it("returns a sanitized encoding error to an authorized writer and leaves legacy bytes unchanged", async () => {
+  const target = "Secret/Imported.md";
+  const contents = Buffer.concat([Buffer.from("Legacy-note-marker"), Buffer.from([0xe9])]);
+  await fs.writeFile(path.join(vault, target), contents);
+  const revision = createHash("sha256").update(contents).digest("hex");
+  const request = scoped(context("B"));
+  const failure = await run(request, "obsidian_append_to_note", () => request.appendToNote(target, "!", "sha256:" + revision))
+    .then(() => undefined, (error: unknown) => error);
+  expect(failure).toMatchObject({ code: "INVALID_ENCODING", details: undefined });
+  expect(String(failure)).not.toMatch(/Imported|Legacy-note-marker|sha256:/u);
+  expect(await fs.readFile(path.join(vault, target))).toEqual(contents);
 });
