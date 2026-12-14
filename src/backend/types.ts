@@ -24,6 +24,15 @@ export type SectionNoteEdit = { heading: string; content: string; operation: Pat
 export type NoteEdits = { frontmatter: FrontmatterNoteEdit[]; sections: SectionNoteEdit[] };
 export type NoteEditsResult = { path: string; message: string; revision: string; frontmatterEdits: number; sectionEdits: number; changed: boolean };
 
+export type NoteEditPreview = {
+  path: string;
+  revision: string;
+  changed: boolean;
+  diff: string;
+  truncated: boolean;
+  timestampAtApply: boolean;
+};
+
 export type MutationResult = {
   path: string;
   message: string;
@@ -87,6 +96,7 @@ export interface VaultBackend {
   createFolder(path: string): Promise<{ path: string; created: boolean }>;
   movePath(sourcePath: string, destinationPath: string, options?: { overwrite?: boolean; expectedRevision?: string; expectedDestinationRevision?: string }): Promise<{ sourcePath: string; destinationPath: string; kind: "file" | "folder"; movedFiles: number }>;
   readNoteMetadata(path: string): Promise<NoteJsonMetadata>;
+  previewNoteEdits?(path: string, expectedRevision: string, edits: NoteEdits, maxChars: number): Promise<NoteEditPreview>;
   applyNoteEdits(path: string, expectedRevision: string, edits: NoteEdits): Promise<NoteEditsResult>;
   patchHeading(path: string, heading: string, content: string, operation: PatchOperation, options?: { occurrence?: number; expectedRevision?: string }): Promise<MutationResult & { heading: string; operation: PatchOperation }>;
   patchFrontmatter(path: string, field: string, value: unknown, operation: PatchOperation, createIfMissing: boolean, expectedRevision?: string): Promise<MutationResult & { field: string; operation: PatchOperation }>;
