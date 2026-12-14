@@ -13,6 +13,7 @@ import { registerMovePathTool } from "./movePath.js";
 import { registerOpenFileTool } from "./openFile.js";
 import { registerPatchFrontmatterTool } from "./patchFrontmatter.js";
 import { registerPatchHeadingTool } from "./patchHeading.js";
+import { registerPreviewFolderChangeTool } from "./previewFolderChange.js";
 import { registerReadNoteSectionTool } from "./readNoteSection.js";
 import { registerReadNoteTool } from "./readNote.js";
 import { registerReadNoteMetadataTool } from "./readNoteMetadata.js";
@@ -59,6 +60,7 @@ export const toolRegistrars: ToolRegistrar[] = [
   registerAddCanvasEdgeTool,
   registerUpdateCanvasEdgeTool,
   registerRemoveCanvasEdgeTool,
+  registerPreviewFolderChangeTool,
   registerMovePathTool,
   registerRenamePathTool,
   registerDeletePathTool,
