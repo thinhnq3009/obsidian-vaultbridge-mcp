@@ -170,6 +170,8 @@ Core tools retain their existing names:
 - Canvas: read/create/update/delete plus semantic node and edge tools
 - Diagnostics: `obsidian_backend_status`, `obsidian_vault_health`
 
+Filesystem health opens the vault directory and, unless read-only, performs an isolated cache write. Both `scan` (in-memory snapshot) and `ready` (indexed) are healthy search states. `disabled` means no search service, `building` is not yet ready, and `degraded` signals a fault even when fallback scanning still works. These three states do not pass the filesystem health check.
+
 `obsidian_get_active_file` and `obsidian_open_file` are listed for compatibility but return errors in filesystem mode. They work only with an active Obsidian Local REST runtime. Their presence in the tool list does not imply standalone support.
 
 ### Safe update example
