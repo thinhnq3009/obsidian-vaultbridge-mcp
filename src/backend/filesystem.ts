@@ -33,6 +33,17 @@ export class FilesystemVaultBackend implements VaultBackend {
     this.vaultRoot = path.resolve(config.vaultPath);
   }
 
+  /** Advisory only: intersect lexical prefixes without probing files or exposing paths. */
+  public hasDiscoveryTarget(checks: readonly OperationAuthorization[], candidates: ReadonlySet<string>): boolean {
+    // If prefixes overlap, their most specific prefix is in one of these sets.
+    if (!checks.length || !this.searchService || pathsOverlap(this.vaultRealPath, this.cacheRealPath)) return false;
+    return [...candidates, ...this.config.readPaths, ...this.config.writePaths].some((candidate) =>
+      checks.every((check) => {
+        try { return check.decide(this.accessPolicy.authorize(candidate, check.scope)).allowed; }
+        catch { return false; }
+      }));
+  }
+
   /** Internal Phase A seam: short-lived operation view, never initialize/close it. */
   public withAuthorization(authorization: OperationAuthorization): FilesystemVaultBackend {
     if (!this.vaultRealPath || !this.cacheRealPath || !this.searchService
