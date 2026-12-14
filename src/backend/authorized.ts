@@ -118,6 +118,9 @@ class AuthorizedVaultBackend implements VaultBackend {
   public createFolder(path: string) { return this.invoke("createFolder", (backend) => backend.createFolder(path)); }
   public deletePath(path: string, options?: Parameters<VaultBackend["deletePath"]>[1]) { return this.invoke("deletePath", (backend) => backend.deletePath(path, options)); }
   public movePath(source: string, destination: string, options?: Parameters<VaultBackend["movePath"]>[2]) { return this.invoke("movePath", (backend) => backend.movePath(source, destination, options)); }
+  public previewNoteEdits(path: string, expectedRevision: string, edits: NoteEdits, maxChars: number) {
+    return this.invoke("readNote", (backend) => backend.previewNoteEdits(path, expectedRevision, edits, maxChars));
+  }
   public applyNoteEdits(path: string, expectedRevision: string, edits: NoteEdits): Promise<NoteEditsResult> { return this.invoke("applyNoteEdits", (backend) => backend.applyNoteEdits(path, expectedRevision, edits)); }
   public patchHeading(path: string, heading: string, content: string, operation: PatchOperation, options?: Parameters<VaultBackend["patchHeading"]>[4]) { return this.invoke("patchHeading", (backend) => backend.patchHeading(path, heading, content, operation, options)); }
   public patchFrontmatter(path: string, field: string, value: unknown, operation: PatchOperation, createIfMissing: boolean, expectedRevision?: string) { return this.invoke("patchFrontmatter", (backend) => backend.patchFrontmatter(path, field, value, operation, createIfMissing, expectedRevision)); }
