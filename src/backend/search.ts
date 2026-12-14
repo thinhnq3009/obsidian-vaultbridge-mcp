@@ -76,14 +76,27 @@ export class VaultSearchService {
     // Never load cached note bodies: a previous process may have had broader scopes.
     await fs.rm(path.join(this.cacheDir, INDEX_FILE), { force: true });
     try {
-      await this.loadOrBuild();
+      // Enroll before taking the snapshot. The queue holds watcher events
+      // until the scan is complete, so a late scan cannot undo a fresh save.
+      await this.enqueue(async () => {
+        if (this.watchMode !== "off") await this.startWatcher();
+        try {
+          await this.loadOrBuild();
+          if (this.error !== undefined) this.state = "degraded"; // watcher failed
+        } catch (error) {
+          this.state = "degraded";
+          this.error = error instanceof Error ? error.message : String(error);
+          this.effectiveMode = "scan";
+          await this.scanDocuments();
+        }
+      });
+      // Drain events already queued by the initial scan, not future edits.
+      await this.operationChain;
     } catch (error) {
-      this.state = "degraded";
-      this.error = error instanceof Error ? error.message : String(error);
-      this.effectiveMode = "scan";
-      await this.scanDocuments();
+      await this.watcher?.close();
+      await Promise.allSettled(this.pendingEvents);
+      throw error;
     }
-    if (this.watchMode !== "off") await this.startWatcher();
   }
 
   public async close(): Promise<void> {
