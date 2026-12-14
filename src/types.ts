@@ -139,6 +139,7 @@ export type SearchResult = {
   path: string;
   score?: number;
   snippet?: string;
+  modified_at?: string;
 };
 
 export type NoteStat = {

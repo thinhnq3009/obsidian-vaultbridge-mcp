@@ -18,6 +18,7 @@ type SearchDocument = {
   id: string;
   path: string;
   title: string;
+  modifiedMs: number;
   content: string;
   tags: string[];
   frontmatter: Record<string, unknown>;
@@ -194,6 +195,7 @@ export class VaultSearchService {
     results = results.filter((candidate) => {
       const document = candidate.document;
       if (!document) return false;
+      if (query.modifiedSince !== undefined && document.modifiedMs < query.modifiedSince) return false;
       if (query.folder && !(document.path === query.folder || document.path.startsWith(`${query.folder.replace(/\/$/u, "")}/`))) return false;
       if (query.tag && !document.tags.includes(query.tag.replace(/^#/u, ""))) return false;
       if (query.frontmatter && !Object.entries(query.frontmatter).every(([key, value]) => deepEqual(document.frontmatter[key], value))) return false;
@@ -227,13 +229,20 @@ export class VaultSearchService {
       results = results.filter((candidate) => candidate.document && allowed.has(candidate.document.path));
       authorization.assertActive();
     }
-    if (query.sort === "path") results.sort((left, right) => left.document!.path.localeCompare(right.document!.path));
+    if (query.sort === "modified_desc") {
+      results.sort((left, right) => {
+        const a = left.document!;
+        const b = right.document!;
+        return b.modifiedMs - a.modifiedMs || a.path.localeCompare(b.path) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+      });
+    } else if (query.sort === "path") results.sort((left, right) => left.document!.path.localeCompare(right.document!.path));
     else results.sort((left, right) => right.score - left.score || left.document!.path.localeCompare(right.document!.path));
 
     const page = results.slice(offset, offset + query.limit);
     const output = page.map(({ document, score, matchOffset }) => ({
       path: document!.path,
       score,
+      ...(query.modifiedSince !== undefined || query.sort === "modified_desc" ? { modified_at: new Date(document!.modifiedMs).toISOString() } : {}),
       snippet: buildSnippet(document!.content, matchOffset ?? literalOffset(document!.content, needle, query.caseSensitive)),
     }));
     const nextOffset = offset + output.length;
@@ -405,6 +414,7 @@ export class VaultSearchService {
         id: relative,
         path: relative,
         title: path.basename(relative, path.extname(relative)),
+        modifiedMs: Math.trunc(current.mtimeMs),
         content,
         tags: metadata.tags,
         frontmatter: metadata.frontmatter,
