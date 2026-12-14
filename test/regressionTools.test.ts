@@ -37,7 +37,7 @@ const expectedTools = [
   "list_files", "read_note", "read_note_section", "read_note_metadata", "backlinks", "read_canvas", "write_note", "write_notes_bulk",
   "create_canvas", "update_canvas", "delete_canvas", "append_to_note", "apply_note_edits", "preview_note_edits", "patch_heading", "patch_frontmatter",
   "search", "search_content_advanced", "add_canvas_node", "update_canvas_node", "remove_canvas_node",
-  "add_canvas_edge", "update_canvas_edge", "remove_canvas_edge", "move_path", "rename_path", "delete_path",
+  "add_canvas_edge", "update_canvas_edge", "remove_canvas_edge", "preview_folder_change", "move_path", "rename_path", "delete_path",
   "stat_path", "tree", "create_folder", "backend_status", "vault_health", "rebuild_search_index", "get_active_file", "open_file",
 ].map((name) => `obsidian_${name}`).sort();
 
