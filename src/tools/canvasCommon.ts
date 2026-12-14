@@ -1,5 +1,8 @@
+import { isDeepStrictEqual } from "node:util";
+
 import { z } from "zod";
 
+import { exactNumber } from "../backend/exactNumber.js";
 import type { VaultBackend } from "../backend/types.js";
 import { VaultError, vaultPathSchema } from "../types.js";
 
@@ -16,7 +19,8 @@ export const canvasSideSchema = z.enum(["top", "right", "bottom", "left"]);
 export const canvasEndSchema = z.enum(["none", "arrow"]);
 export const canvasBackgroundStyleSchema = z.enum(["cover", "ratio", "repeat"]);
 
-const canvasNodeBaseSchema = z.object({
+// Keep extension properties across graph reads, validation, mutations and writes.
+const canvasNodeBaseSchema = z.looseObject({
   id: nonEmptyString.describe("Unique node ID within the canvas."),
   x: canvasIntegerSchema.describe("X position in canvas pixels."),
   y: canvasIntegerSchema.describe("Y position in canvas pixels."),
@@ -60,7 +64,7 @@ export const canvasNodeSchema = z.discriminatedUnion("type", [
 ]);
 export const canvasNodesSchema = z.array(canvasNodeSchema);
 
-export const canvasEdgeSchema = z.object({
+export const canvasEdgeSchema = z.looseObject({
   id: nonEmptyString.describe("Unique edge ID within the canvas."),
   fromNode: nonEmptyString.describe("Source node ID."),
   fromSide: canvasSideSchema.optional().describe("Optional side where the edge starts."),
@@ -74,7 +78,7 @@ export const canvasEdgeSchema = z.object({
 export const canvasEdgesSchema = z.array(canvasEdgeSchema);
 
 export const canvasDocumentSchema = z
-  .object({
+  .looseObject({
     nodes: canvasNodesSchema.default([]),
     edges: canvasEdgesSchema.default([]),
   })
@@ -196,8 +200,20 @@ export function parseCanvasDocument(content: string, path: string): CanvasDocume
   let parsed: unknown;
 
   try {
-    parsed = JSON.parse(content) as unknown;
+    // The supported Node runtimes supply primitive source tokens. Reject a
+    // rounded plugin number rather than silently changing it during stringify.
+    parsed = JSON.parse(content, (_key, value: unknown, context?: { source?: string }) => {
+      if (typeof value === "number") {
+        const token = context?.source;
+        if (!token || !Number.isFinite(value) || (token !== String(value)
+          && (token.length > 256 || !isDeepStrictEqual(exactNumber(token), exactNumber(String(value)))))) {
+          throw new VaultError("Canvas contains a numeric value that cannot be preserved losslessly.", { code: "OBSIDIAN_INVALID_CANVAS" });
+        }
+      }
+      return value;
+    }) as unknown;
   } catch (error) {
+    if (error instanceof VaultError) throw error;
     throw new VaultError(`Invalid JSON in canvas ${path}.`, {
       code: "OBSIDIAN_INVALID_CANVAS",
       details: error instanceof Error ? error.message : error,
@@ -212,6 +228,10 @@ export function parseCanvasDocument(content: string, path: string): CanvasDocume
     });
   }
 
+  // Fail before an edit if validation removed or normalized an existing key.
+  if (!isDeepStrictEqual({ nodes: [], edges: [], ...parsed as object }, result.data)) {
+    throw new VaultError("Canvas cannot be edited without changing existing fields.", { code: "OBSIDIAN_INVALID_CANVAS" });
+  }
   return result.data;
 }
 
@@ -221,6 +241,7 @@ export function serializeCanvasDocument(canvas: CanvasDocument): string {
 
 export function replaceCanvasDocument(current: CanvasDocument, patch: z.infer<typeof canvasDocumentPatchSchema>) {
   return canvasDocumentSchema.parse({
+    ...current,
     nodes: patch.nodes ?? current.nodes,
     edges: patch.edges ?? current.edges,
   });
@@ -339,6 +360,7 @@ export function removeCanvasNode(canvas: CanvasDocument, nodeId: string) {
   }
 
   return canvasDocumentSchema.parse({
+    ...canvas,
     nodes: canvas.nodes.filter((node) => node.id !== nodeId),
     edges: canvas.edges.filter((edge) => edge.fromNode !== nodeId && edge.toNode !== nodeId),
   });
