@@ -209,6 +209,8 @@ same edits and original revision; a concurrent change will conflict.
 - MCP note writes, bulk writes, appends and heading/frontmatter patches accept
   `.md`, `.markdown` and `.txt`. Atomic multi-edits require `.md`. Use Canvas
   tools for `.canvas` and file-management tools for binary attachments.
+  `obsidian_stat_path` reports raw file revisions without parsing non-`.md`
+  attachments as Markdown.
 - `INVALID_ENCODING` means the file was not changed. Convert legacy text to
   UTF-8 separately, remove NULs or unpaired surrogates from the proposed text,
   and re-read the revision before editing. A UTF-8 BOM, CRLF and a literal
