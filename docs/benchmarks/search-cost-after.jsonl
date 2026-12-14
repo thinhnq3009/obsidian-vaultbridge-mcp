@@ -1,0 +1,13 @@
+{"label":"after-0b187e3","node":"v24.24.0","platform":"linux","arch":"x64","cpus":9}
+{"label":"after-0b187e3","size":1000,"indexMode":"scan","startupMs":1969.1,"retainedMiB":2.63}
+{"label":"after-0b187e3","size":1000,"indexMode":"indexed","startupMs":1529.9,"retainedMiB":0.18}
+{"label":"after-0b187e3","size":1000,"indexMode":"indexed","scope":"global","kind":"exact","samples":[{"ms":86.8,"heapDeltaMiB":12.5},{"ms":85.5,"heapDeltaMiB":12.34},{"ms":95.9,"heapDeltaMiB":12.19}]}
+{"label":"after-0b187e3","size":1000,"indexMode":"indexed","scope":"global","kind":"fuzzy","samples":[{"ms":138,"heapDeltaMiB":12.93},{"ms":92.2,"heapDeltaMiB":12.96},{"ms":80.5,"heapDeltaMiB":12.86}]}
+{"label":"after-0b187e3","size":1000,"indexMode":"indexed","scope":"scoped","kind":"exact","samples":[{"ms":217.8,"heapDeltaMiB":11.14},{"ms":253.5,"heapDeltaMiB":11.12},{"ms":694.2,"heapDeltaMiB":11.09}]}
+{"label":"after-0b187e3","size":1000,"indexMode":"indexed","scope":"scoped","kind":"fuzzy","samples":[{"ms":266.2,"heapDeltaMiB":13.92},{"ms":177.3,"heapDeltaMiB":12.69},{"ms":201.2,"heapDeltaMiB":42.66}]}
+{"label":"after-0b187e3","size":10000,"indexMode":"scan","startupMs":12280.6,"retainedMiB":7.58}
+{"label":"after-0b187e3","size":10000,"indexMode":"indexed","startupMs":19607.3,"retainedMiB":-0.78}
+{"label":"after-0b187e3","size":10000,"indexMode":"indexed","scope":"global","kind":"exact","samples":[{"ms":2385.9,"heapDeltaMiB":17.02},{"ms":1406.2,"heapDeltaMiB":17.08},{"ms":1253.6,"heapDeltaMiB":16.63}]}
+{"label":"after-0b187e3","size":10000,"indexMode":"indexed","scope":"global","kind":"fuzzy","samples":[{"ms":1000.7,"heapDeltaMiB":21.55},{"ms":3538.3,"heapDeltaMiB":22.14},{"ms":1555.8,"heapDeltaMiB":21}]}
+{"label":"after-0b187e3","size":10000,"indexMode":"indexed","scope":"scoped","kind":"exact","samples":[{"ms":3028.3,"heapDeltaMiB":45.05},{"ms":2414.7,"heapDeltaMiB":44.65},{"ms":2101.8,"heapDeltaMiB":44.92}]}
+{"label":"after-0b187e3","size":10000,"indexMode":"indexed","scope":"scoped","kind":"fuzzy","samples":[{"ms":5361.9,"heapDeltaMiB":53.28},{"ms":4582.5,"heapDeltaMiB":72.93},{"ms":4330.3,"heapDeltaMiB":73.38}]}

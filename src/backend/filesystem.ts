@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { isUtf8 } from "node:buffer";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
@@ -16,6 +17,8 @@ import { normalizeVaultPathInput, VaultError } from "../types.js";
 import { VaultAccessPolicy } from "./accessPolicy.js";
 import { agentEditField, prepareAgentEdit } from "./agentEditTimestamp.js";
 import { parseMetadata, patchFrontmatterContent, patchHeadingContent } from "./markdown.js";
+import { folderSnapshot } from "./folderSnapshot.js";
+import { unifiedPreview } from "./unifiedPreview.js";
 import { ensurePrivateDirectory } from "./privateCache.js";
 import { VaultSearchService } from "./search.js";
 import type { BackendCapabilities, BackendStatus, NoteEdits, NoteEditsResult, PathStat, SearchQuery, SearchResponse, VaultBackend, WriteOptions } from "./types.js";
@@ -90,20 +93,25 @@ export class FilesystemVaultBackend implements VaultBackend {
   public async health(): Promise<{ ok: boolean; checks: Record<string, string> }> {
     const checks: Record<string, string> = {};
     try {
-      await fs.access(this.vaultRealPath);
+      const directory = await fs.opendir(this.vaultRealPath);
+      try { await directory.read(); } finally { await directory.close(); }
       checks.vault = "readable";
       if (!this.config.readOnly) {
-        const probe = path.join(this.config.cacheDir, `.health-${process.pid}`);
-        await fs.mkdir(this.config.cacheDir, { recursive: true });
-        await fs.writeFile(probe, "ok", { encoding: "utf8", mode: 0o600, flag: "wx" });
-        await fs.unlink(probe);
+        const probe = path.join(this.cacheRealPath, `.health-${randomUUID()}`);
+        const handle = await fs.open(probe, "wx", 0o600);
+        try {
+          await handle.writeFile("ok");
+        } finally {
+          try { await handle.close(); } finally { await fs.unlink(probe); }
+        }
         checks.cache = "writable";
       }
-    } catch (error) {
-      checks.error = error instanceof Error ? error.message : String(error);
+    } catch {
+      checks.error = checks.vault ? "Cache write check failed." : "Vault read check failed.";
     }
     checks.index = this.searchService?.getStatus().state ?? "disabled";
-    return { ok: checks.error === undefined, checks };
+    const searchReady = checks.index === "scan" || checks.index === "ready";
+    return { ok: checks.error === undefined && searchReady, checks };
   }
 
   public async listFiles(input = ""): Promise<{ entries: VaultEntry[]; root: string }> {
@@ -181,17 +189,24 @@ export class FilesystemVaultBackend implements VaultBackend {
         if (!existing) throw new VaultError(`Path does not exist: ${resolved.relative}`, { code: "NOT_FOUND" });
         requireRevision(options.expectedRevision, existing.revision);
       }
+      if (existing && !existing.editableText) {
+        // Keep the raw no-op contract for callers inspecting an attachment. Never
+        // feed lossy decoded text to the stamp generator or a mutating transform.
+        if (!options.contentType && existing.content === content) {
+          return { path: resolved.relative, message: "File unchanged.", revision: existing.revision };
+        }
+        assertEditableText(existing.editableText);
+      }
       const next = this.prepareWrite(resolved.relative, content, existing?.content);
       if (!existing || next !== existing.content) {
-        await atomicWrite(resolved.absolute, next, existing?.mode, () => this.revalidateAuthorization());
-        await this.synchronizeCommitted([resolved.absolute]);
+        await this.commitText(resolved.absolute, next, existing?.mode);
       }
       return { path: resolved.relative, message: existing ? "File replaced successfully." : "File created successfully.", revision: existing && next === existing.content ? existing.revision : revisionForContent(next) };
     });
   }
 
   public async appendToNote(input: string, content: string, expectedRevision?: string) {
-    return this.updateTextFile(input, expectedRevision, (current) => current + content, "Content appended successfully.");
+    return this.updateTextFile(input, expectedRevision, content ? (current) => current + content : null, "Content appended successfully.");
   }
 
   public async createFolder(input: string): Promise<{ path: string; created: boolean }> {
@@ -199,22 +214,46 @@ export class FilesystemVaultBackend implements VaultBackend {
     return this.withPathLock(resolved.relative, async () => {
       await this.accessPolicy.resolve(input, "write", false);
       try {
+        // Check the existing target under the lock rather than depending on
+        // which platform-specific mkdir error a file collision produces.
+        if (await exists(resolved.absolute)) {
+          if ((await fs.stat(resolved.absolute)).isDirectory()) return { path: resolved.relative, created: false };
+          throw new VaultError("A file already occupies the requested folder path.", { code: "ALREADY_EXISTS" });
+        }
         await this.revalidateAuthorization();
         const created = await fs.mkdir(resolved.absolute, { recursive: true });
         return { path: resolved.relative, created: created !== undefined };
       } catch (error) {
-        if (isCode(error, "EEXIST")) return { path: resolved.relative, created: false };
+        if (isCode(error, "EEXIST")) throw new VaultError("Folder path is already occupied.", { code: "ALREADY_EXISTS" });
         throw mapFsError(error, resolved.relative);
       }
     });
   }
 
-  public async deletePath(input: string, options: { recursive?: boolean; expectedRevision?: string } = {}): Promise<void> {
+  public async previewFolderChange(input: string, destination?: string) {
+    const snapshot = await folderSnapshot(input, destination, {
+      policy: this.accessPolicy, maxEntries: this.config.maxTreeEntries,
+      fileRevision: (absolute) => revisionForFile(absolute, this.config.maxFileSizeBytes),
+    });
+    await this.revalidateAuthorization();
+    return snapshot;
+  }
+
+  private async requireTreeRevision(input: string, destination: string | undefined, expected: string) {
+    const snapshot = await this.previewFolderChange(input, destination);
+    if (snapshot.treeRevision !== expected) throw new VaultError("Folder changed or the reviewed operation differs. Preview again.", { code: "CONFLICT" });
+  }
+
+  public async deletePath(input: string, options: { expectedTreeRevision?: string; recursive?: boolean; expectedRevision?: string } = {}): Promise<void> {
     const resolved = await this.accessPolicy.resolve(input, "write", true, true);
     await this.withPathLock(resolved.relative, async () => {
       await this.accessPolicy.resolve(input, "write", true, true);
       const stat = await fs.stat(resolved.absolute);
       const canonical = await fs.realpath(resolved.absolute);
+      if (options.expectedTreeRevision !== undefined) {
+        if (!stat.isDirectory()) throw new VaultError("Reviewed folder no longer exists.", { code: "CONFLICT" });
+        await this.requireTreeRevision(input, undefined, options.expectedTreeRevision);
+      }
       if (stat.isFile()) {
         const revision = await revisionForFile(resolved.absolute, this.config.maxFileSizeBytes);
         requireRevision(options.expectedRevision, revision);
@@ -230,13 +269,17 @@ export class FilesystemVaultBackend implements VaultBackend {
     });
   }
 
-  public async movePath(sourceInput: string, destinationInput: string, options: { overwrite?: boolean; expectedRevision?: string; expectedDestinationRevision?: string } = {}) {
+  public async movePath(sourceInput: string, destinationInput: string, options: { expectedTreeRevision?: string; overwrite?: boolean; expectedRevision?: string; expectedDestinationRevision?: string } = {}) {
     const source = await this.accessPolicy.resolve(sourceInput, "write", true, true);
     const destination = await this.accessPolicy.resolve(destinationInput, "write", false, true);
     return this.withPathLock(`${source.relative}->${destination.relative}`, async () => {
-      await this.accessPolicy.resolve(sourceInput, "write", true, true);
-      await this.accessPolicy.resolve(destinationInput, "write", false, true);
+      const { canonical: canonicalSource } = await this.accessPolicy.resolve(sourceInput, "write", true, true);
+      const { canonical: canonicalDestination } = await this.accessPolicy.resolve(destinationInput, "write", false, true);
       const sourceStat = await fs.stat(source.absolute);
+      if (options.expectedTreeRevision !== undefined) {
+        if (!sourceStat.isDirectory()) throw new VaultError("Reviewed folder no longer exists.", { code: "CONFLICT" });
+        await this.requireTreeRevision(sourceInput, destinationInput, options.expectedTreeRevision);
+      }
       if (sourceStat.isFile()) requireRevision(options.expectedRevision, await revisionForFile(source.absolute, this.config.maxFileSizeBytes));
       const destinationExists = await exists(destination.absolute);
       if (destinationExists && !options.overwrite) throw new VaultError(`Destination already exists: ${destination.relative}`, { code: "ALREADY_EXISTS" });
@@ -245,14 +288,26 @@ export class FilesystemVaultBackend implements VaultBackend {
         if (!destinationStat.isFile()) throw new VaultError("Overwriting a destination folder is not supported.", { code: "ACCESS_DENIED" });
         requireRevision(options.expectedDestinationRevision, await revisionForFile(destination.absolute, this.config.maxFileSizeBytes));
       }
-      if (sourceStat.isDirectory()) await this.assertWritableTree(source.absolute);
-      await this.revalidateAuthorization();
-      await fs.mkdir(path.dirname(destination.absolute), { recursive: true });
+      if (sourceStat.isDirectory()) {
+        if (pathsOverlap(source.absolute, destination.absolute) || pathsOverlap(canonicalSource, canonicalDestination)) {
+          throw new VaultError("Cannot move a folder into itself.", { code: "INVALID_PATH" });
+        }
+        await this.assertWritableTree(source.absolute);
+      }
       const movedFiles = sourceStat.isDirectory() ? await countFiles(source.absolute, this.config.maxTreeEntries) : 1;
       if (source.absolute !== destination.absolute) {
-        const canonicalSource = await fs.realpath(source.absolute);
         await this.revalidateAuthorization();
-        await fs.rename(source.absolute, destination.absolute);
+        const parent = path.dirname(destination.absolute);
+        const firstCreated = await fs.mkdir(parent, { recursive: true });
+        try {
+          await this.revalidateAuthorization();
+          await fs.rename(source.absolute, destination.absolute);
+        } catch (error) {
+          // Only remove empty directories created by this call, never existing
+          // parents or a directory that another writer has since populated.
+          if (firstCreated) await removeNewParents(parent, firstCreated);
+          throw error;
+        }
         await this.synchronizeCommitted([source.absolute, canonicalSource, destination.absolute], sourceStat.isDirectory());
       }
       return { sourcePath: source.relative, destinationPath: destination.relative, kind: sourceStat.isDirectory() ? "folder" as const : "file" as const, movedFiles };
@@ -276,11 +331,11 @@ export class FilesystemVaultBackend implements VaultBackend {
     return { path: note.path ?? normalizeVaultPathInput(input), ...metadata, stat: { ctime: stat.ctimeMs, mtime: stat.mtimeMs, size: stat.size }, ...(note.revision ? { revision: note.revision } : {}) };
   }
 
-  public async applyNoteEdits(input: string, expectedRevision: string, edits: NoteEdits): Promise<NoteEditsResult> {
+  private noteTransform(input: string, edits: NoteEdits) {
     if (!input.toLowerCase().endsWith(".md")) throw new VaultError("Atomic note edits require a Markdown (.md) file.", { code: "INVALID_PATH" });
     if (edits.frontmatter.length + edits.sections.length === 0) throw new VaultError("At least one edit is required.", { code: "INVALID_QUERY" });
 
-    const result = await this.updateTextFile(input, expectedRevision, (current) => {
+    return (current: string) => {
       let next = current;
       for (const edit of edits.frontmatter) {
         if (!edit.field.trim() || edit.field.split(".").some((part) => !part.trim())) {
@@ -295,7 +350,29 @@ export class FilesystemVaultBackend implements VaultBackend {
         next = patchHeadingContent(next, edit.heading, edit.content, edit.operation, edit.occurrence);
       }
       return next;
-    }, "Note edits applied successfully.");
+    };
+  }
+
+  public async previewNoteEdits(input: string, expectedRevision: string, edits: NoteEdits, maxChars: number) {
+    const transform = this.noteTransform(input, edits);
+    // Deliberately use the read policy, never a write-authorized read/modify/write.
+    const note = await this.readNote(input);
+    const revision = revisionForContent(note.content);
+    if (revision !== note.revision || note.content.includes("\0")) {
+      throw new VaultError("This operation requires UTF-8 text without NUL bytes.", { code: "INVALID_ENCODING" });
+    }
+    requireRevision(expectedRevision, revision);
+    const next = this.prepareWrite(input, transform(note.content), note.content);
+    const changed = next !== note.content;
+    return {
+      path: note.path ?? input, revision, changed,
+      ...unifiedPreview(note.path ?? input, note.content, next, maxChars),
+      timestampAtApply: changed && (this.config.autoAgentEditAt ?? true),
+    };
+  }
+
+  public async applyNoteEdits(input: string, expectedRevision: string, edits: NoteEdits): Promise<NoteEditsResult> {
+    const result = await this.updateTextFile(input, expectedRevision, this.noteTransform(input, edits), "Note edits applied successfully.");
 
     return {
       ...result,
@@ -336,20 +413,33 @@ export class FilesystemVaultBackend implements VaultBackend {
     return this.searchService!.rebuild();
   }
 
-  private async updateTextFile(input: string, expectedRevision: string | undefined, transform: (content: string) => string, message: string) {
+  private async updateTextFile(input: string, expectedRevision: string | undefined, transform: ((content: string) => string) | null, message: string) {
     const resolved = await this.accessPolicy.resolve(input, "write", true);
     return this.withPathLock(resolved.relative, async () => {
       await this.accessPolicy.resolve(input, "write", true);
       const existing = await readExisting(resolved.absolute, this.config.maxFileSizeBytes);
       if (!existing) throw new VaultError(`Path does not exist: ${resolved.relative}`, { code: "NOT_FOUND" });
       requireRevision(expectedRevision, existing.revision);
+      if (!transform) return { path: resolved.relative, message, revision: existing.revision };
+      assertEditableText(existing.editableText);
       const next = this.prepareWrite(resolved.relative, transform(existing.content), existing.content);
       if (next !== existing.content) {
-        await atomicWrite(resolved.absolute, next, existing.mode, () => this.revalidateAuthorization());
-        await this.synchronizeCommitted([resolved.absolute]);
+        await this.commitText(resolved.absolute, next, existing.mode);
       }
       return { path: resolved.relative, message, revision: next === existing.content ? existing.revision : revisionForContent(next) };
     });
+  }
+
+  private async commitText(absolute: string, content: string, mode?: number): Promise<void> {
+    const { cleanupFailed } = await atomicWrite(absolute, content, mode, () => this.revalidateAuthorization());
+    // A committed revision must reach the index, even if the staging directory
+    // was busy. INDEX_ERROR retains priority when both operations fail.
+    await this.synchronizeCommitted([absolute]);
+    if (cleanupFailed) {
+      throw new VaultError("Filesystem mutation committed, but staging cleanup failed. Read the current revision before retrying.", {
+        code: "CLEANUP_ERROR", details: { committed: true },
+      });
+    }
   }
 
   private async synchronizeCommitted(absolutePaths: string[], subtree = false): Promise<void> {
@@ -368,6 +458,8 @@ export class FilesystemVaultBackend implements VaultBackend {
     const next = relative.toLowerCase().endsWith(".md")
       ? prepareAgentEdit(content, previous, this.config.autoAgentEditAt ?? true)
       : content;
+    // Reject unpaired UTF-16 surrogates as well: Buffer encodes them as U+FFFD.
+    assertEditableText(!next.includes("\0") && !/[\uD800-\uDFFF]/u.test(next));
     if (Buffer.byteLength(next, "utf8") > this.config.maxFileSizeBytes) throw new VaultError("Content exceeds configured file size limit.", { code: "FILE_TOO_LARGE" });
     return next;
   }
@@ -401,6 +493,15 @@ export class FilesystemVaultBackend implements VaultBackend {
   }
 }
 
+async function removeNewParents(leaf: string, first: string): Promise<void> {
+  const relative = path.relative(first, leaf);
+  if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) return;
+  for (let current = leaf; ; current = path.dirname(current)) {
+    try { await fs.rmdir(current); } catch { return; }
+    if (path.relative(first, current) === "") return;
+  }
+}
+
 function pathsOverlap(left: string, right: string): boolean {
   const contains = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
@@ -414,32 +515,43 @@ function requireRevision(expected: string | undefined, actual: string): void {
   if (expected !== actual) throw new VaultError("File changed since it was read.", { code: "CONFLICT", details: { expectedRevision: expected, actualRevision: actual } });
 }
 
-async function atomicWrite(destination: string, content: string, mode?: number, authorize?: () => Promise<void>): Promise<void> {
+async function atomicWrite(destination: string, content: string, mode?: number, authorize?: () => Promise<void>): Promise<{ cleanupFailed: boolean }> {
   await authorize?.();
   await fs.mkdir(path.dirname(destination), { recursive: true });
   // Stage on the destination filesystem, in a private directory. A shared
   // destination's permissions must not expose the staging file while writing.
   const temporaryDirectory = await fs.mkdtemp(path.join(path.dirname(destination), ".obsidian-vault-mcp-"));
   const temporary = path.join(temporaryDirectory, "note.tmp");
+  let cleanupFailed = false;
   try {
     const handle = await fs.open(temporary, "wx", 0o600);
     try {
       await handle.writeFile(content, "utf8");
       if (mode !== undefined) await handle.chmod(mode & 0o777);
       await handle.sync();
-    } finally {
-      await handle.close();
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      throw error;
     }
+    await handle.close();
     await authorize?.();
     await fs.rename(temporary, destination);
   } catch (error) {
     throw mapFsError(error, destination);
   } finally {
-    await fs.rm(temporaryDirectory, { recursive: true, force: true });
+    // Never let cleanup replace the original write/rename failure.
+    try {
+      await fs.rm(temporaryDirectory, { recursive: true, force: true, maxRetries: 2, retryDelay: 25 });
+    } catch { cleanupFailed = true; }
   }
+  return { cleanupFailed };
 }
 
-async function readExisting(absolute: string, maxFileSizeBytes: number): Promise<{ content: string; revision: string; mode: number; stat: Stats } | undefined> {
+function assertEditableText(editableText: boolean): void {
+  if (!editableText) throw new VaultError("Only UTF-8 text without NUL bytes or unpaired surrogates can be edited. Check the proposed text or convert the original file before retrying.", { code: "INVALID_ENCODING" });
+}
+
+async function readExisting(absolute: string, maxFileSizeBytes: number): Promise<{ content: string; revision: string; mode: number; stat: Stats; editableText: boolean } | undefined> {
   try {
     // Opening before stat must not block on a FIFO substituted for a note.
     const handle = await fs.open(absolute, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NONBLOCK));
@@ -448,7 +560,7 @@ async function readExisting(absolute: string, maxFileSizeBytes: number): Promise
       if (!stat.isFile()) throw new VaultError("Target is not a file.", { code: "INVALID_PATH" });
       if (stat.size > maxFileSizeBytes) throw new VaultError("File exceeds configured size limit.", { code: "FILE_TOO_LARGE" });
       const bytes = await readBounded(handle, maxFileSizeBytes);
-      return { content: bytes.toString("utf8"), revision: revisionForContent(bytes), mode: stat.mode, stat };
+      return { content: bytes.toString("utf8"), revision: revisionForContent(bytes), mode: stat.mode, stat, editableText: isUtf8(bytes) && !bytes.includes(0) };
     } finally {
       await handle.close();
     }
