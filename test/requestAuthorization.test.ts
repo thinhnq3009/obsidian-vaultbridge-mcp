@@ -742,3 +742,16 @@ describe("AUTH-004 tool-level no-op revalidation", () => {
     await expect(run(request, "obsidian_read_note", () => Promise.reject(failure))).rejects.toBe(failure);
   });
 });
+
+it("returns a sanitized encoding error to an authorized writer and leaves legacy bytes unchanged", async () => {
+  const target = "Secret/Imported.md";
+  const contents = Buffer.concat([Buffer.from("Legacy-note-marker"), Buffer.from([0xe9])]);
+  await fs.writeFile(path.join(vault, target), contents);
+  const revision = createHash("sha256").update(contents).digest("hex");
+  const request = scoped(context("B"));
+  const failure = await run(request, "obsidian_append_to_note", () => request.appendToNote(target, "!", "sha256:" + revision))
+    .then(() => undefined, (error: unknown) => error);
+  expect(failure).toMatchObject({ code: "INVALID_ENCODING", details: undefined });
+  expect(String(failure)).not.toMatch(/Imported|Legacy-note-marker|sha256:/u);
+  expect(await fs.readFile(path.join(vault, target))).toEqual(contents);
+});
