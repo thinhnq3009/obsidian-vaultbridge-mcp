@@ -193,8 +193,7 @@ export class FilesystemVaultBackend implements VaultBackend {
       }
       const next = this.prepareWrite(resolved.relative, content, existing?.content);
       if (!existing || next !== existing.content) {
-        await atomicWrite(resolved.absolute, next, existing?.mode, () => this.revalidateAuthorization());
-        await this.synchronizeCommitted([resolved.absolute]);
+        await this.commitText(resolved.absolute, next, existing?.mode);
       }
       return { path: resolved.relative, message: existing ? "File replaced successfully." : "File created successfully.", revision: existing && next === existing.content ? existing.revision : revisionForContent(next) };
     });
@@ -397,11 +396,22 @@ export class FilesystemVaultBackend implements VaultBackend {
       assertEditableText(existing.editableText);
       const next = this.prepareWrite(resolved.relative, transform(existing.content), existing.content);
       if (next !== existing.content) {
-        await atomicWrite(resolved.absolute, next, existing.mode, () => this.revalidateAuthorization());
-        await this.synchronizeCommitted([resolved.absolute]);
+        await this.commitText(resolved.absolute, next, existing.mode);
       }
       return { path: resolved.relative, message, revision: next === existing.content ? existing.revision : revisionForContent(next) };
     });
+  }
+
+  private async commitText(absolute: string, content: string, mode?: number): Promise<void> {
+    const { cleanupFailed } = await atomicWrite(absolute, content, mode, () => this.revalidateAuthorization());
+    // A committed revision must reach the index, even if the staging directory
+    // was busy. INDEX_ERROR retains priority when both operations fail.
+    await this.synchronizeCommitted([absolute]);
+    if (cleanupFailed) {
+      throw new VaultError("Filesystem mutation committed, but staging cleanup failed. Read the current revision before retrying.", {
+        code: "CLEANUP_ERROR", details: { committed: true },
+      });
+    }
   }
 
   private async synchronizeCommitted(absolutePaths: string[], subtree = false): Promise<void> {
@@ -477,29 +487,36 @@ function requireRevision(expected: string | undefined, actual: string): void {
   if (expected !== actual) throw new VaultError("File changed since it was read.", { code: "CONFLICT", details: { expectedRevision: expected, actualRevision: actual } });
 }
 
-async function atomicWrite(destination: string, content: string, mode?: number, authorize?: () => Promise<void>): Promise<void> {
+async function atomicWrite(destination: string, content: string, mode?: number, authorize?: () => Promise<void>): Promise<{ cleanupFailed: boolean }> {
   await authorize?.();
   await fs.mkdir(path.dirname(destination), { recursive: true });
   // Stage on the destination filesystem, in a private directory. A shared
   // destination's permissions must not expose the staging file while writing.
   const temporaryDirectory = await fs.mkdtemp(path.join(path.dirname(destination), ".obsidian-vault-mcp-"));
   const temporary = path.join(temporaryDirectory, "note.tmp");
+  let cleanupFailed = false;
   try {
     const handle = await fs.open(temporary, "wx", 0o600);
     try {
       await handle.writeFile(content, "utf8");
       if (mode !== undefined) await handle.chmod(mode & 0o777);
       await handle.sync();
-    } finally {
-      await handle.close();
+    } catch (error) {
+      await handle.close().catch(() => undefined);
+      throw error;
     }
+    await handle.close();
     await authorize?.();
     await fs.rename(temporary, destination);
   } catch (error) {
     throw mapFsError(error, destination);
   } finally {
-    await fs.rm(temporaryDirectory, { recursive: true, force: true });
+    // Never let cleanup replace the original write/rename failure.
+    try {
+      await fs.rm(temporaryDirectory, { recursive: true, force: true, maxRetries: 2, retryDelay: 25 });
+    } catch { cleanupFailed = true; }
   }
+  return { cleanupFailed };
 }
 
 function assertEditableText(editableText: boolean): void {
