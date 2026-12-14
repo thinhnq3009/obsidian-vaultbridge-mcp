@@ -16,6 +16,7 @@ import { normalizeVaultPathInput, VaultError } from "../types.js";
 import { VaultAccessPolicy } from "./accessPolicy.js";
 import { agentEditField, prepareAgentEdit } from "./agentEditTimestamp.js";
 import { parseMetadata, patchFrontmatterContent, patchHeadingContent } from "./markdown.js";
+import { folderSnapshot } from "./folderSnapshot.js";
 import { unifiedPreview } from "./unifiedPreview.js";
 import { ensurePrivateDirectory } from "./privateCache.js";
 import { VaultSearchService } from "./search.js";
@@ -210,12 +211,30 @@ export class FilesystemVaultBackend implements VaultBackend {
     });
   }
 
-  public async deletePath(input: string, options: { recursive?: boolean; expectedRevision?: string } = {}): Promise<void> {
+  public async previewFolderChange(input: string, destination?: string) {
+    const snapshot = await folderSnapshot(input, destination, {
+      policy: this.accessPolicy, maxEntries: this.config.maxTreeEntries,
+      fileRevision: (absolute) => revisionForFile(absolute, this.config.maxFileSizeBytes),
+    });
+    await this.revalidateAuthorization();
+    return snapshot;
+  }
+
+  private async requireTreeRevision(input: string, destination: string | undefined, expected: string) {
+    const snapshot = await this.previewFolderChange(input, destination);
+    if (snapshot.treeRevision !== expected) throw new VaultError("Folder changed or the reviewed operation differs. Preview again.", { code: "CONFLICT" });
+  }
+
+  public async deletePath(input: string, options: { expectedTreeRevision?: string; recursive?: boolean; expectedRevision?: string } = {}): Promise<void> {
     const resolved = await this.accessPolicy.resolve(input, "write", true, true);
     await this.withPathLock(resolved.relative, async () => {
       await this.accessPolicy.resolve(input, "write", true, true);
       const stat = await fs.stat(resolved.absolute);
       const canonical = await fs.realpath(resolved.absolute);
+      if (options.expectedTreeRevision !== undefined) {
+        if (!stat.isDirectory()) throw new VaultError("Reviewed folder no longer exists.", { code: "CONFLICT" });
+        await this.requireTreeRevision(input, undefined, options.expectedTreeRevision);
+      }
       if (stat.isFile()) {
         const revision = await revisionForFile(resolved.absolute, this.config.maxFileSizeBytes);
         requireRevision(options.expectedRevision, revision);
@@ -231,13 +250,17 @@ export class FilesystemVaultBackend implements VaultBackend {
     });
   }
 
-  public async movePath(sourceInput: string, destinationInput: string, options: { overwrite?: boolean; expectedRevision?: string; expectedDestinationRevision?: string } = {}) {
+  public async movePath(sourceInput: string, destinationInput: string, options: { expectedTreeRevision?: string; overwrite?: boolean; expectedRevision?: string; expectedDestinationRevision?: string } = {}) {
     const source = await this.accessPolicy.resolve(sourceInput, "write", true, true);
     const destination = await this.accessPolicy.resolve(destinationInput, "write", false, true);
     return this.withPathLock(`${source.relative}->${destination.relative}`, async () => {
       await this.accessPolicy.resolve(sourceInput, "write", true, true);
       await this.accessPolicy.resolve(destinationInput, "write", false, true);
       const sourceStat = await fs.stat(source.absolute);
+      if (options.expectedTreeRevision !== undefined) {
+        if (!sourceStat.isDirectory()) throw new VaultError("Reviewed folder no longer exists.", { code: "CONFLICT" });
+        await this.requireTreeRevision(sourceInput, destinationInput, options.expectedTreeRevision);
+      }
       if (sourceStat.isFile()) requireRevision(options.expectedRevision, await revisionForFile(source.absolute, this.config.maxFileSizeBytes));
       const destinationExists = await exists(destination.absolute);
       if (destinationExists && !options.overwrite) throw new VaultError(`Destination already exists: ${destination.relative}`, { code: "ALREADY_EXISTS" });
