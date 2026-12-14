@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { collectTree } from "./pathOperations.js";
+import { collectTree, isMarkdownPath } from "./pathOperations.js";
 import type { ToolRegistrar } from "./common.js";
 import { errorResult, successResult } from "./common.js";
 import { vaultPathSchema } from "../types.js";
@@ -50,7 +50,7 @@ export const registerStatPathTool: ToolRegistrar = (server, client) => {
         }
 
         if (stat.kind === "file") {
-          const metadata = await client.readNoteMetadata(stat.path);
+          const metadata = isMarkdownPath(stat.path) ? await client.readNoteMetadata(stat.path) : null;
           return successResult(`Inspected file ${stat.path}.`, {
             path: stat.path,
             exists: true,
@@ -58,8 +58,8 @@ export const registerStatPathTool: ToolRegistrar = (server, client) => {
             size: stat.size,
             ctime: stat.ctime,
             mtime: stat.mtime,
-            tagsCount: metadata.tags.length,
-            frontmatterKeys: Object.keys(metadata.frontmatter),
+            tagsCount: metadata?.tags.length ?? null,
+            frontmatterKeys: metadata ? Object.keys(metadata.frontmatter) : null,
             childCount: null,
             revision: stat.revision,
           });
