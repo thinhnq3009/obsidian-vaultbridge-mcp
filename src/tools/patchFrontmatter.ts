@@ -2,14 +2,15 @@ import { z } from "zod";
 
 import type { ToolRegistrar } from "./common.js";
 import { errorResult, successResult } from "./common.js";
-import { patchOperationSchema, vaultPathSchema } from "../types.js";
+import { patchOperationSchema } from "../types.js";
+import { noteEditPathSchema } from "./noteEditPath.js";
 
 const jsonValueSchema: z.ZodType<unknown> = z.lazy(() =>
   z.union([z.string(), z.number(), z.boolean(), z.null(), z.array(jsonValueSchema), z.record(z.string(), jsonValueSchema)]),
 );
 
 const inputSchema = z.object({
-  path: vaultPathSchema.describe("Markdown note path to modify."),
+  path: noteEditPathSchema.describe("Markdown note path to modify."),
   field: z.string().min(1, "field is required"),
   value: jsonValueSchema,
   operation: patchOperationSchema.default("replace"),
