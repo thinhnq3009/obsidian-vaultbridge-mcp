@@ -204,6 +204,10 @@ New paths use `mode: "create"` and do not need a revision.
   UTF-8 separately, remove NULs or unpaired surrogates from the proposed text,
   and re-read the revision before editing. A UTF-8 BOM, CRLF and a literal
   replacement character (U+FFFD) are valid.
+- `CLEANUP_ERROR` means the file **was committed** but staging cleanup failed.
+  Read the current file and revision; do not replay the write blindly. Search
+  synchronization still runs. If that also fails, the committed `INDEX_ERROR`
+  takes precedence and the search index needs rebuilding.
 
 Frontmatter patches preserve untouched numeric tokens, including long IDs and
 nested decimals. Semantic Canvas edits retain extension fields on surviving
