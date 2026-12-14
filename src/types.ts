@@ -35,6 +35,7 @@ export type AppConfig = {
   mcpHttpTlsProxy?: boolean;
   mcpAuthMode?: "oauth" | "token" | "none";
   mcpOauthEnabled?: boolean;
+  mcpOauthScopedDiscovery?: boolean;
   mcpOauthIssuer?: string;
   mcpAuthDirectory?: string;
   mcpOwnerPort?: number;
