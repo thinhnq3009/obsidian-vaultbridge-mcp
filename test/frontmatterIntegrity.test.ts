@@ -33,6 +33,33 @@ describe.each(["patch", "apply"] as const)("frontmatter integrity via %s", (mode
     }
     expect(text.endsWith(body)).toBe(true);
   });
+
+  it.each([
+    ["", "\n", "---\n---\n"],
+    ["\uFEFF", "\r\n", "---\r\n---\r\n"],
+    ["", "\n", "--- \nowner: me\n---\t\n"],
+    ["\uFEFF", "\r\n", "---\t \r\nowner: me\r\n---  \r\n"],
+  ])("keeps one header when editing %j %j %j", async (bom, newline, block) => {
+    const body = ["# Ghi chú", "", "Some content.", ""].join(newline);
+    const content = bom + block + body;
+    await fs.writeFile(path.join(fixture.vault, file), content);
+    await update(revisionOf(content));
+    const text = (await fixture.bytes(file)).toString();
+    expect(text.startsWith(bom + "---")).toBe(true);
+    expect(text.split("---")).toHaveLength(3);
+    expect(text).toContain("status: done");
+    expect(text.match(/agents_edit_at:/gu)).toHaveLength(1);
+    if (block.includes("owner")) expect(text).toContain("owner: me");
+    expect(text.endsWith(body)).toBe(true);
+    if (newline === "\r\n") expect(text.replaceAll(newline, "")).not.toContain("\n");
+  });
+
+  it("never writes an unclosed YAML header", async () => {
+    const content = "\uFEFF--- \r\nstatus: open\r\n# Title";
+    await fs.writeFile(path.join(fixture.vault, file), content);
+    await expect(update(revisionOf(content))).rejects.toMatchObject({ code: "INVALID_MARKDOWN" });
+    expect(await fixture.bytes(file)).toEqual(Buffer.from(content));
+  });
 });
 
 it("does not replay the previous numeric token for a changed scalar or round existing sequence items", () => {
@@ -41,4 +68,5 @@ it("does not replay the previous numeric token for a changed scalar or round exi
   expect(updated).toContain("amount: 2.5");
   const appended = patchFrontmatterContent(updated, "ids", 3, "append", true);
   expect(appended).toContain("9007199254740993, 0.123456789123456789, 3");
+  expect(() => patchFrontmatterContent("---\nstatus: open", "status", "done", "replace", true)).toThrow(/unclosed/iu);
 });
