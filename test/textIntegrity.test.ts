@@ -81,3 +81,26 @@ describe("lossless text edits", () => {
     expect(updated.revision).toBe(revisionOf(original + "OK"));
   });
 });
+
+describe("stat tool", () => {
+  it("returns basic file facts without reading attachments as notes", async () => {
+    const metadata = vi.spyOn(fixture.backend, "readNoteMetadata");
+    for (const [name, bytes] of [["YAML.txt", Buffer.from("---\nbad: [\n---\n")], ["Attachment.png", Buffer.from([0x89, 0x50, 0, 9])]] as const) {
+      await fs.writeFile(path.join(fixture.vault, name), bytes);
+      const result = await client.callTool({ name: "obsidian_stat_path", arguments: { path: name } });
+      expect(result.structuredContent).toMatchObject({
+        path: name, kind: "file", size: bytes.length, revision: revisionOf(bytes),
+        tagsCount: null, frontmatterKeys: null,
+      });
+      const facts = result.structuredContent as Record<string, unknown>;
+      expect(typeof facts.mtime).toBe("number");
+      expect(typeof facts.ctime).toBe("number");
+    }
+    expect(metadata).not.toHaveBeenCalled();
+    const note = await client.callTool({ name: "obsidian_stat_path", arguments: { path: "Comments.md" } });
+    const facts = note.structuredContent as Record<string, unknown>;
+    expect(facts.tagsCount).toBe(2);
+    expect(facts.frontmatterKeys).toContain("status");
+    expect(metadata).toHaveBeenCalledOnce();
+  });
+});
