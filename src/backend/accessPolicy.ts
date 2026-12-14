@@ -59,8 +59,12 @@ export class VaultAccessPolicy {
       if (path.relative(absolute, canonical) !== "") return false;
       if (!directory) this.assertAllowed(normalizeRelative(path.relative(this.root, canonical)), "read");
       return !(await fs.lstat(absolute)).isSymbolicLink();
-    } catch {
-      return false;
+    } catch (error) {
+      // Denied and definitively missing paths must be pruned. A transient I/O
+      // failure is not a deletion: fail this read and retry the check later.
+      if (error instanceof VaultError && ["ACCESS_DENIED", "INVALID_PATH"].includes(error.code)) return false;
+      if (error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR", "ELOOP"].includes(String(error.code))) return false;
+      throw new VaultError("Could not verify a search path. Retry after storage recovers.", { code: "INDEX_ERROR" });
     }
   }
 
