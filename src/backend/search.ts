@@ -76,14 +76,27 @@ export class VaultSearchService {
     // Never load cached note bodies: a previous process may have had broader scopes.
     await fs.rm(path.join(this.cacheDir, INDEX_FILE), { force: true });
     try {
-      await this.loadOrBuild();
+      // Enroll before taking the snapshot. The queue holds watcher events
+      // until the scan is complete, so a late scan cannot undo a fresh save.
+      await this.enqueue(async () => {
+        if (this.watchMode !== "off") await this.startWatcher();
+        try {
+          await this.loadOrBuild();
+          if (this.error !== undefined) this.state = "degraded"; // watcher failed
+        } catch (error) {
+          this.state = "degraded";
+          this.error = error instanceof Error ? error.message : String(error);
+          this.effectiveMode = "scan";
+          await this.scanDocuments();
+        }
+      });
+      // Drain events already queued by the initial scan, not future edits.
+      await this.operationChain;
     } catch (error) {
-      this.state = "degraded";
-      this.error = error instanceof Error ? error.message : String(error);
-      this.effectiveMode = "scan";
-      await this.scanDocuments();
+      await this.watcher?.close();
+      await Promise.allSettled(this.pendingEvents);
+      throw error;
     }
-    if (this.watchMode !== "off") await this.startWatcher();
   }
 
   public async close(): Promise<void> {
@@ -140,7 +153,12 @@ export class VaultSearchService {
         // Mutations/rebuilds seal the batch and cannot interleave with projections.
         for (const pending of batch) {
           try { pending.resolve(await this.searchNow(pending.query, pending.authorization)); }
-          catch (error) { pending.reject(error); }
+          catch (error) {
+            // A failed recheck (notably after a regex worker) invalidates
+            // the snapshot for every pending request in this batch.
+            if (error instanceof VaultError && error.code === "INDEX_ERROR") throw error;
+            pending.reject(error);
+          }
         }
       }).catch((error: unknown) => { for (const pending of batch) pending.reject(error); });
     });
@@ -293,6 +311,10 @@ export class VaultSearchService {
       for (const documentPath of this.documents.keys()) {
         if (documentPath.startsWith(`${relative}/`)) this.remove(path.join(this.vaultRoot, documentPath));
       }
+    }
+    if (stat?.isSymbolicLink()) {
+      this.remove(absolute);
+      return;
     }
     if (stat?.isDirectory()) {
       this.remove(absolute);

@@ -14,7 +14,7 @@ console.log("Actual ChatGPT connector interoperability: NOT RUN");
 try {
   await read(client, z.object({
     client_id: z.literal(client),
-    redirect_uris: z.array(z.string()).refine(values => values.includes("https://chatgpt.com/connector_platform_oauth_redirect")),
+    redirect_uris: z.array(z.string()).refine(values => values.some(value => value === "https://chatgpt.com/connector_platform_oauth_redirect")),
     token_endpoint_auth_method: z.literal("private_key_jwt"),
     jwks_uri: z.literal(keys),
   }));
