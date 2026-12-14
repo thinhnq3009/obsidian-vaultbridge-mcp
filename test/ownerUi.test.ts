@@ -27,6 +27,88 @@ function formData(document: Document, id: string, values: Record<string, string>
   return form;
 }
 
+describe("shared consent UI session lifecycle", () => {
+  function consentPage(previews: Promise<Response>[]) {
+    dom = new JSDOM(ownerHtml, { url: "http://127.0.0.1:39146/consent?fixture", runScripts: "outside-only" });
+    const { window } = dom;
+    let signedIn = true;
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === "/owner-state") return Response.json({ hasOwner: true, recovering: false });
+      if (url === "/api/auth/get-session") return signedIn
+        ? Response.json({ username: "local-owner", mustChangePassword: false }) : new Response(null, { status: 401 });
+      if (url === "/oauth/grants" && init?.method !== "POST") return Response.json({ grants: [] });
+      if (url === "/oauth/preview") return await previews.shift()!;
+      if (url === "/api/auth/sign-in/email") signedIn = true;
+      else if (["/api/auth/sign-out", "/api/auth/revoke-sessions", "/api/auth/change-password"].includes(url)) signedIn = false;
+      else throw new Error("Unexpected fixture operation");
+      return Response.json({ success: true });
+    });
+    Object.assign(window, { fetch: fetcher });
+    window.eval(ownerScript);
+    const el = (id: string) => window.document.getElementById(id)!;
+    const submit = (id: string) => el(id).dispatchEvent(new window.Event("submit", { cancelable: true }));
+    const path = el("grant-path") as HTMLInputElement;
+    function expectCleared() {
+      expect(el("oauth").hidden).toBe(true);
+      expect(el("oauth-details").textContent).toBe("");
+      expect(path.value).toBe("");
+      expect((el("oauth-accept") as HTMLButtonElement).disabled).toBe(true);
+      expect((el("oauth-deny") as HTMLButtonElement).disabled).toBe(true);
+    }
+    return { el, path, submit, fetcher, expectCleared };
+  }
+  const preview = (clientId: string) => Response.json({ clientId, scopes: "vault:read", resource: "https://example.test/mcp" });
+  it.each(["logout", "revoke", "change-password-form"])("clears consent on %s and requires a fresh preview", async (id) => {
+    let release!: (response: Response) => void;
+    const next = new Promise<Response>((resolve) => { release = resolve; });
+    const { el, path, submit, fetcher, expectCleared } = consentPage([Promise.resolve(preview("before")), next]);
+    await vi.waitFor(() => expect(el("oauth").hidden).toBe(false));
+    path.value = "Notes";
+    if (id === "change-password-form") submit(id);
+    else el(id).click();
+    expectCleared();
+    await vi.waitFor(() => expect(el("login").hidden).toBe(false));
+    expectCleared();
+    submit("login-form");
+    await vi.waitFor(() => expect(fetcher.mock.calls.filter(([url]) => url === "/oauth/preview")).toHaveLength(2));
+    expectCleared();
+    release(preview("after"));
+    await vi.waitFor(() => expect(el("oauth").hidden).toBe(false));
+    expect(el("oauth-details").textContent).toContain("after");
+    expect(path.value).toBe("");
+    expect((el("oauth-accept") as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("ignores a late preview even after signing in again", async () => {
+    let release!: (response: Response) => void;
+    const pending = new Promise<Response>((resolve) => { release = resolve; });
+    const { el, submit, fetcher, expectCleared } = consentPage([pending, Promise.resolve(preview("fresh"))]);
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledWith("/oauth/preview", expect.anything()));
+    el("logout").click();
+    await vi.waitFor(() => expect(el("login").hidden).toBe(false));
+    expectCleared();
+    submit("login-form");
+    await vi.waitFor(() => expect(el("oauth-details").textContent).toContain("fresh"));
+    release(preview("stale"));
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(el("oauth-details").textContent).toContain("fresh");
+  });
+
+  it("does not continue a pending approval after sign-out", async () => {
+    const { el, fetcher, expectCleared } = consentPage([Promise.resolve(preview("before"))]);
+    await vi.waitFor(() => expect(el("oauth").hidden).toBe(false));
+    let release!: (response: Response) => void;
+    fetcher.mockReturnValueOnce(new Promise<Response>((resolve) => { release = resolve; }));
+    el("oauth-accept").click();
+    el("logout").click();
+    await vi.waitFor(() => expect(el("login").hidden).toBe(false));
+    release(Response.json({ success: true }));
+    await new Promise((resolve) => setImmediate(resolve));
+    expectCleared();
+    expect(fetcher).not.toHaveBeenCalledWith("/oauth/consent", expect.anything());
+  });
+});
+
 describe("minimal owner UI behavior independent from HTTP", () => {
   it("renders client grants as text and revokes only via a same-origin CSRF-protected POST", async () => {
     const { document, fetcher } = page({ hasOwner: true, recovering: false }, true, [{

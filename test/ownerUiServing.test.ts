@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { startOwnerServer } from "../src/auth/http.js";
+import { ownerHtml, ownerScript } from "../src/auth/ui.js";
 
 const password = "DisposableOwnerPassword123!";
 let root: string;
@@ -48,6 +49,12 @@ async function start(mode: "legacy" | "react", uiDirectory?: string, rootPath?: 
 }
 
 describe("private owner UI serving", () => {
+  it.each(["legacy", "react"] as const)("uses the same session-aware consent page in %s mode", async (mode) => {
+    const owner = await start(mode);
+    expect(await (await fetch(`${owner.origin}/consent`)).text()).toBe(ownerHtml);
+    expect(await (await fetch(`${owner.origin}/owner.js`)).text()).toBe(ownerScript);
+  });
+
   it("keeps the legacy UI as the default and adds strict local UI headers", async () => {
     const owner = await start("legacy");
     const response = await fetch(`${owner.origin}/login`);
