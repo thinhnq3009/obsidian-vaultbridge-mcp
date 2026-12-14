@@ -46,7 +46,7 @@ const MAX_SEARCH_BATCH = 50;
 
 export class VaultSearchService {
   private readonly documents = new Map<string, SearchDocument>();
-  private miniSearch = createMiniSearch();
+  private miniSearch: MiniSearch<SearchDocument> | undefined;
   private watcher: FSWatcher | undefined;
   private effectiveMode: "scan" | "indexed" = "scan";
   private state: "scan" | "ready" | "building" | "degraded" = "scan";
@@ -178,15 +178,17 @@ export class VaultSearchService {
         if (await authorization.allowsPath(path.join(this.vaultRoot, document.path))) documents.set(id, document);
       }
     }
-    let index = this.miniSearch;
-    if (authorization && this.effectiveMode === "indexed") {
-      index = createMiniSearch();
-      index.addAll([...documents.values()]);
-    }
     const exact = query.match === "exact" || query.caseSensitive === true;
-    let results = this.effectiveMode === "indexed" && !exact && query.query?.trim()
-      ? index.search(query.query, { prefix: true, fuzzy: 0.2 }).map((result) => ({ document: documents.get(String(result.id)), score: result.score }))
-      : [...documents.values()].map((document) => ({ document, score: 1 }));
+    let results: Array<{ document: SearchDocument | undefined; score: number }>;
+    if (this.effectiveMode === "indexed" && !exact && query.query?.trim()) {
+      // Only unscoped calls share an index. A scoped fuzzy call must rank
+      // against its own current authorized corpus, never the global index.
+      const index = authorization ? buildMiniSearch(documents) : (this.miniSearch ??= buildMiniSearch(documents));
+      results = index.search(query.query, { prefix: true, fuzzy: 0.2 })
+        .map((result) => ({ document: documents.get(String(result.id)), score: result.score }));
+    } else {
+      results = [...documents.values()].map((document) => ({ document, score: 1 }));
+    }
 
     const needle = query.query?.trim();
     results = results.filter((candidate) => {
@@ -348,15 +350,9 @@ export class VaultSearchService {
 
   private async scanDocuments(files?: string[]): Promise<void> {
     this.documents.clear();
-    this.miniSearch = createMiniSearch();
+    this.miniSearch = undefined;
     const candidates = files ?? await collectMarkdownFiles(this.vaultRoot, this.maxFileSizeBytes, this.accessPolicy);
     for (const absolutePath of candidates) await this.upsert(absolutePath);
-    this.rebuildMiniSearch();
-  }
-
-  private rebuildMiniSearch(): void {
-    this.miniSearch = createMiniSearch();
-    this.miniSearch.addAll([...this.documents.values()]);
   }
 
   private async upsert(absolutePath: string): Promise<void> {
@@ -410,8 +406,8 @@ export class VaultSearchService {
       };
       const previous = this.documents.get(relative);
       this.documents.set(relative, document);
-      if (previous && this.miniSearch.has(previous.id)) this.miniSearch.replace(document);
-      else this.miniSearch.add(document);
+      if (previous && this.miniSearch?.has(previous.id)) this.miniSearch.replace(document);
+      else this.miniSearch?.add(document);
     } catch (error) {
       // A missing path/link can race with a commit. Unexpected read/index errors
       // must reach synchronize; success must never conceal a stale snapshot.
@@ -423,7 +419,7 @@ export class VaultSearchService {
   private remove(absolutePath: string): void {
     const relative = toVaultPath(path.relative(this.vaultRoot, absolutePath));
     const previous = this.documents.get(relative);
-    if (previous && this.miniSearch.has(previous.id)) this.miniSearch.discard(previous.id);
+    if (previous && this.miniSearch?.has(previous.id)) this.miniSearch.discard(previous.id);
     this.documents.delete(relative);
   }
 
@@ -491,8 +487,10 @@ export class VaultSearchService {
   }
 }
 
-function createMiniSearch(): MiniSearch<SearchDocument> {
-  return new MiniSearch<SearchDocument>({ fields: ["title", "path", "content", "tags"], storeFields: ["path"], tokenize: (value) => value.toLowerCase().split(/[^\p{L}\p{N}_/-]+/u).filter(Boolean) });
+function buildMiniSearch(documents: ReadonlyMap<string, SearchDocument>): MiniSearch<SearchDocument> {
+  const index = new MiniSearch<SearchDocument>({ fields: ["title", "path", "content", "tags"], storeFields: ["path"], tokenize: (value) => value.toLowerCase().split(/[^\p{L}\p{N}_/-]+/u).filter(Boolean) });
+  index.addAll([...documents.values()]);
+  return index;
 }
 
 async function collectMarkdownFiles(root: string, maxFileSizeBytes: number, policy: VaultAccessPolicy): Promise<string[]> {
