@@ -1,5 +1,5 @@
 import { isUtf8 } from "node:buffer";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import type { Stats } from "node:fs";
 import fs from "node:fs/promises";
@@ -93,20 +93,25 @@ export class FilesystemVaultBackend implements VaultBackend {
   public async health(): Promise<{ ok: boolean; checks: Record<string, string> }> {
     const checks: Record<string, string> = {};
     try {
-      await fs.access(this.vaultRealPath);
+      const directory = await fs.opendir(this.vaultRealPath);
+      try { await directory.read(); } finally { await directory.close(); }
       checks.vault = "readable";
       if (!this.config.readOnly) {
-        const probe = path.join(this.config.cacheDir, `.health-${process.pid}`);
-        await fs.mkdir(this.config.cacheDir, { recursive: true });
-        await fs.writeFile(probe, "ok", { encoding: "utf8", mode: 0o600, flag: "wx" });
-        await fs.unlink(probe);
+        const probe = path.join(this.cacheRealPath, `.health-${randomUUID()}`);
+        const handle = await fs.open(probe, "wx", 0o600);
+        try {
+          await handle.writeFile("ok");
+        } finally {
+          try { await handle.close(); } finally { await fs.unlink(probe); }
+        }
         checks.cache = "writable";
       }
-    } catch (error) {
-      checks.error = error instanceof Error ? error.message : String(error);
+    } catch {
+      checks.error = checks.vault ? "Cache write check failed." : "Vault read check failed.";
     }
     checks.index = this.searchService?.getStatus().state ?? "disabled";
-    return { ok: checks.error === undefined, checks };
+    const searchReady = checks.index === "scan" || checks.index === "ready";
+    return { ok: checks.error === undefined && searchReady, checks };
   }
 
   public async listFiles(input = ""): Promise<{ entries: VaultEntry[]; root: string }> {
