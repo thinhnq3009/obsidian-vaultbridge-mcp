@@ -1,3 +1,4 @@
+import { isUtf8 } from "node:buffer";
 import { createHash } from "node:crypto";
 import { constants } from "node:fs";
 import type { Stats } from "node:fs";
@@ -182,6 +183,14 @@ export class FilesystemVaultBackend implements VaultBackend {
         if (!existing) throw new VaultError(`Path does not exist: ${resolved.relative}`, { code: "NOT_FOUND" });
         requireRevision(options.expectedRevision, existing.revision);
       }
+      if (existing && !existing.editableText) {
+        // Keep the raw no-op contract for callers inspecting an attachment. Never
+        // feed lossy decoded text to the stamp generator or a mutating transform.
+        if (!options.contentType && existing.content === content) {
+          return { path: resolved.relative, message: "File unchanged.", revision: existing.revision };
+        }
+        assertEditableText(existing.editableText);
+      }
       const next = this.prepareWrite(resolved.relative, content, existing?.content);
       if (!existing || next !== existing.content) {
         await atomicWrite(resolved.absolute, next, existing?.mode, () => this.revalidateAuthorization());
@@ -192,7 +201,7 @@ export class FilesystemVaultBackend implements VaultBackend {
   }
 
   public async appendToNote(input: string, content: string, expectedRevision?: string) {
-    return this.updateTextFile(input, expectedRevision, (current) => current + content, "Content appended successfully.");
+    return this.updateTextFile(input, expectedRevision, content ? (current) => current + content : null, "Content appended successfully.");
   }
 
   public async createFolder(input: string): Promise<{ path: string; created: boolean }> {
@@ -359,13 +368,15 @@ export class FilesystemVaultBackend implements VaultBackend {
     return this.searchService!.rebuild();
   }
 
-  private async updateTextFile(input: string, expectedRevision: string | undefined, transform: (content: string) => string, message: string) {
+  private async updateTextFile(input: string, expectedRevision: string | undefined, transform: ((content: string) => string) | null, message: string) {
     const resolved = await this.accessPolicy.resolve(input, "write", true);
     return this.withPathLock(resolved.relative, async () => {
       await this.accessPolicy.resolve(input, "write", true);
       const existing = await readExisting(resolved.absolute, this.config.maxFileSizeBytes);
       if (!existing) throw new VaultError(`Path does not exist: ${resolved.relative}`, { code: "NOT_FOUND" });
       requireRevision(expectedRevision, existing.revision);
+      if (!transform) return { path: resolved.relative, message, revision: existing.revision };
+      assertEditableText(existing.editableText);
       const next = this.prepareWrite(resolved.relative, transform(existing.content), existing.content);
       if (next !== existing.content) {
         await atomicWrite(resolved.absolute, next, existing.mode, () => this.revalidateAuthorization());
@@ -391,6 +402,8 @@ export class FilesystemVaultBackend implements VaultBackend {
     const next = relative.toLowerCase().endsWith(".md")
       ? prepareAgentEdit(content, previous, this.config.autoAgentEditAt ?? true)
       : content;
+    // Reject unpaired UTF-16 surrogates as well: Buffer encodes them as U+FFFD.
+    assertEditableText(!next.includes("\0") && !/[\uD800-\uDFFF]/u.test(next));
     if (Buffer.byteLength(next, "utf8") > this.config.maxFileSizeBytes) throw new VaultError("Content exceeds configured file size limit.", { code: "FILE_TOO_LARGE" });
     return next;
   }
@@ -462,7 +475,11 @@ async function atomicWrite(destination: string, content: string, mode?: number, 
   }
 }
 
-async function readExisting(absolute: string, maxFileSizeBytes: number): Promise<{ content: string; revision: string; mode: number; stat: Stats } | undefined> {
+function assertEditableText(editableText: boolean): void {
+  if (!editableText) throw new VaultError("Only UTF-8 text without NUL bytes or unpaired surrogates can be edited. Check the proposed text or convert the original file before retrying.", { code: "INVALID_ENCODING" });
+}
+
+async function readExisting(absolute: string, maxFileSizeBytes: number): Promise<{ content: string; revision: string; mode: number; stat: Stats; editableText: boolean } | undefined> {
   try {
     // Opening before stat must not block on a FIFO substituted for a note.
     const handle = await fs.open(absolute, constants.O_RDONLY | (process.platform === "win32" ? 0 : constants.O_NONBLOCK));
@@ -471,7 +488,7 @@ async function readExisting(absolute: string, maxFileSizeBytes: number): Promise
       if (!stat.isFile()) throw new VaultError("Target is not a file.", { code: "INVALID_PATH" });
       if (stat.size > maxFileSizeBytes) throw new VaultError("File exceeds configured size limit.", { code: "FILE_TOO_LARGE" });
       const bytes = await readBounded(handle, maxFileSizeBytes);
-      return { content: bytes.toString("utf8"), revision: revisionForContent(bytes), mode: stat.mode, stat };
+      return { content: bytes.toString("utf8"), revision: revisionForContent(bytes), mode: stat.mode, stat, editableText: isUtf8(bytes) && !bytes.includes(0) };
     } finally {
       await handle.close();
     }

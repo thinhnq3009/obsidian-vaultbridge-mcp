@@ -82,7 +82,7 @@ class AuthorizedVaultBackend implements VaultBackend {
       // Never expose filesystem paths, cached bodies, token claims, raw adapter
       // failures, or revisions in details from a denied/failed operation.
       const code = error instanceof VaultError ? error.code : "TOOL_ERROR";
-      const safeCode = ["CONFLICT", "READ_ONLY", "INVALID_QUERY", "UNSUPPORTED_CAPABILITY", "INDEX_ERROR", "NOT_FOUND", "ALREADY_EXISTS", "FILE_TOO_LARGE"].includes(code) ? code : "ACCESS_DENIED";
+      const safeCode = ["CONFLICT", "READ_ONLY", "INVALID_ENCODING", "INVALID_QUERY", "UNSUPPORTED_CAPABILITY", "INDEX_ERROR", "NOT_FOUND", "ALREADY_EXISTS", "FILE_TOO_LARGE"].includes(code) ? code : "ACCESS_DENIED";
       throw new VaultError(safeCode === "ACCESS_DENIED" ? "Request authorization denied." : "Authorized vault operation failed.", { code: safeCode });
     } finally {
       // Optional owner-side audit sink sees only fixed action + outcome.
