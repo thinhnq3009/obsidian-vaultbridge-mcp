@@ -29,7 +29,19 @@ async function main() {
   }
 
   const { server, application } = await createServer(config);
-  const shutdown = () => { void server.close(); void application.close(); };
+  // A client may only close its end of the pipe. Chokidar keeps the event
+  // loop alive, so don't rely on process exit (or a later signal) for cleanup.
+  let closing = false;
+  const shutdown = () => {
+    if (closing) return;
+    closing = true;
+    void server.close().finally(() => application.close()).catch(() => {
+      process.stderr.write("[vaultbridge] STDIO cleanup failed.\n");
+      process.exitCode = 1;
+    });
+  };
+  process.stdin.once("end", shutdown);
+  process.stdin.once("close", shutdown);
   process.once("SIGINT", shutdown);
   process.once("SIGTERM", shutdown);
   await server.connect(new StdioServerTransport());
