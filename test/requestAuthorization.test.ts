@@ -33,7 +33,7 @@ let db: DatabaseSync;
 let grants: SqliteGrantStore;
 const resource = "https://vault.example.test/mcp";
 const tools = [
-  "obsidian_list_files", "obsidian_read_note", "obsidian_read_note_section", "obsidian_read_note_metadata",
+  "obsidian_list_files", "obsidian_read_note", "obsidian_read_note_section", "obsidian_read_note_metadata", "obsidian_backlinks",
   "obsidian_read_canvas", "obsidian_write_note", "obsidian_write_notes_bulk", "obsidian_create_canvas",
   "obsidian_update_canvas", "obsidian_delete_canvas", "obsidian_append_to_note", "obsidian_apply_note_edits", "obsidian_preview_note_edits",
   "obsidian_patch_heading", "obsidian_patch_frontmatter", "obsidian_search", "obsidian_search_content_advanced",
@@ -589,6 +589,7 @@ describe("MCP tool family integration", () => {
       obsidian_read_note: note,
       obsidian_read_note_section: { ...note, heading: "Heading" },
       obsidian_read_note_metadata: note,
+      obsidian_backlinks: note,
       obsidian_read_canvas: canvas,
       obsidian_write_note: { path: "Notes/New.md", content: "bad" },
       obsidian_write_notes_bulk: { files: [{ path: "Notes/New.md", content: "bad" }] },
