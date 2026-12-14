@@ -7,6 +7,7 @@ import { isScalar as isYamlScalar, isSeq, parseDocument } from "yaml";
 
 import type { PatchOperation } from "../types.js";
 import { VaultError } from "../types.js";
+import { splitFrontmatter } from "./frontmatterBlock.js";
 
 type PositionedNode = {
   type: string;
@@ -120,11 +121,8 @@ export function patchHeadingContent(content: string, heading: string, patch: str
 }
 
 export function patchFrontmatterContent(content: string, field: string, value: unknown, operation: PatchOperation, createIfMissing: boolean): string {
-  const bom = content.startsWith("\uFEFF") ? "\uFEFF" : "";
-  const source = stripBom(content);
-  const newline = source.includes("\r\n") ? "\r\n" : "\n";
-  const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u.exec(source);
-  const document = parseDocument(match?.[1] ?? "", { intAsBigInt: true });
+  const { bom, newline, block, yaml, body } = splitFrontmatter(content);
+  const document = parseDocument(yaml, { intAsBigInt: true });
   if (document.errors.length > 0) throw new VaultError("Invalid YAML frontmatter.", { code: "INVALID_MARKDOWN", details: document.errors.map((error) => error.message) });
   const path = field.split(".");
   if (!document.hasIn(path) && !createIfMissing) throw new VaultError(`Frontmatter field not found: ${field}`, { code: "NOT_FOUND" });
@@ -151,9 +149,10 @@ export function patchFrontmatterContent(content: string, field: string, value: u
       ? target.source : toPlainYamlValue(document.getIn(path));
     document.setIn(path, patchFrontmatterValue(current, value, operation));
   }
-  const yaml = document.toString({ lineWidth: 0 }).trimEnd().replace(/\n/gu, newline);
-  const block = `---${newline}${yaml}${newline}---${newline}`;
-  return bom + (match ? block + source.slice(match[0].length) : block + source);
+  const updated = document.toString({ lineWidth: 0 }).replace(/\r?\n/gu, newline);
+  const opening = block?.[1] ?? "---" + newline;
+  const closing = block ? block[0].slice(opening.length + yaml.length) : "---" + newline;
+  return bom + opening + updated + closing + body;
 }
 
 function stripBom(content: string): string {
