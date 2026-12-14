@@ -210,6 +210,20 @@ Then replace using the returned revision:
 
 New paths use `mode: "create"` and do not need a revision.
 
+### Check backlinks before moving a Markdown note
+
+`obsidian_backlinks` accepts `path`, optional hypothetical `new_path`, and
+`limit` (1–100, default 30). It reports incoming wiki/Markdown links and embeds
+by source path and one-based line and column. Wiki aliases and anchors do not
+change the note target. Short wiki links are flagged for review when a basename
+is ambiguous in the visible set. Markdown paths are source-relative and
+percent-decoded. Neither files nor links are rewritten; a proposed path is
+only compared lexically, not checked for availability. Both search and note
+read permissions apply. This filesystem report follows search freshness;
+with the watcher off, rebuild the index first after external changes.
+`truncated` signals the result, scan (20 search pages), or source-text (8 MiB)
+budget was reached. Do not assume an incomplete report proves no impact.
+
 ### Preview a single edit plan before applying
 
 Call `obsidian_preview_note_edits` with the same input as the apply example below.
