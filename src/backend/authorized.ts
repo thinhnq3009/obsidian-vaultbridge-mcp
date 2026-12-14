@@ -116,8 +116,18 @@ class AuthorizedVaultBackend implements VaultBackend {
   public preflightWriteNotes(paths: readonly string[]) { return this.invoke("writeNote", (backend) => backend.preflightWriteNotes(paths)); }
   public appendToNote(path: string, content: string, expectedRevision?: string) { return this.invoke("appendToNote", (backend) => backend.appendToNote(path, content, expectedRevision)); }
   public createFolder(path: string) { return this.invoke("createFolder", (backend) => backend.createFolder(path)); }
-  public deletePath(path: string, options?: Parameters<VaultBackend["deletePath"]>[1]) { return this.invoke("deletePath", (backend) => backend.deletePath(path, options)); }
-  public movePath(source: string, destination: string, options?: Parameters<VaultBackend["movePath"]>[2]) { return this.invoke("movePath", (backend) => backend.movePath(source, destination, options)); }
+  public previewFolderChange(path: string, destination?: string) {
+    return this.invoke("readNote", (backend) => backend.previewFolderChange(path, destination));
+  }
+  public async deletePath(path: string, options?: Parameters<VaultBackend["deletePath"]>[1]) {
+    // Opt-in snapshots require live read access in addition to mutation rights.
+    if (options?.expectedTreeRevision !== undefined) await this.previewFolderChange(path);
+    return this.invoke("deletePath", (backend) => backend.deletePath(path, options));
+  }
+  public async movePath(source: string, destination: string, options?: Parameters<VaultBackend["movePath"]>[2]) {
+    if (options?.expectedTreeRevision !== undefined) await this.previewFolderChange(source, destination);
+    return this.invoke("movePath", (backend) => backend.movePath(source, destination, options));
+  }
   public previewNoteEdits(path: string, expectedRevision: string, edits: NoteEdits, maxChars: number) {
     return this.invoke("readNote", (backend) => backend.previewNoteEdits(path, expectedRevision, edits, maxChars));
   }
