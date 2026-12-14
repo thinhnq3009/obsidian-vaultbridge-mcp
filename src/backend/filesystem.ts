@@ -208,11 +208,17 @@ export class FilesystemVaultBackend implements VaultBackend {
     return this.withPathLock(resolved.relative, async () => {
       await this.accessPolicy.resolve(input, "write", false);
       try {
+        // Check the existing target under the lock rather than depending on
+        // which platform-specific mkdir error a file collision produces.
+        if (await exists(resolved.absolute)) {
+          if ((await fs.stat(resolved.absolute)).isDirectory()) return { path: resolved.relative, created: false };
+          throw new VaultError("A file already occupies the requested folder path.", { code: "ALREADY_EXISTS" });
+        }
         await this.revalidateAuthorization();
         const created = await fs.mkdir(resolved.absolute, { recursive: true });
         return { path: resolved.relative, created: created !== undefined };
       } catch (error) {
-        if (isCode(error, "EEXIST")) return { path: resolved.relative, created: false };
+        if (isCode(error, "EEXIST")) throw new VaultError("Folder path is already occupied.", { code: "ALREADY_EXISTS" });
         throw mapFsError(error, resolved.relative);
       }
     });
