@@ -82,7 +82,14 @@ class AuthorizedVaultBackend implements VaultBackend {
       // Never expose filesystem paths, cached bodies, token claims, raw adapter
       // failures, or revisions in details from a denied/failed operation.
       const code = error instanceof VaultError ? error.code : "TOOL_ERROR";
-      const safeCode = ["CONFLICT", "READ_ONLY", "INVALID_ENCODING", "INVALID_QUERY", "UNSUPPORTED_CAPABILITY", "INDEX_ERROR", "NOT_FOUND", "ALREADY_EXISTS", "FILE_TOO_LARGE"].includes(code) ? code : "ACCESS_DENIED";
+      const safeCode = ["CONFLICT", "READ_ONLY", "INVALID_ENCODING", "CLEANUP_ERROR", "INVALID_QUERY", "UNSUPPORTED_CAPABILITY", "INDEX_ERROR", "NOT_FOUND", "ALREADY_EXISTS", "FILE_TOO_LARGE"].includes(code) ? code : "ACCESS_DENIED";
+      // Preserve only the commit bit for mutation failures. Never send
+      // nested causes or the backend's affected-path list across this boundary.
+      if (["writeNote", "writeFile", "appendToNote", "applyNoteEdits", "patchHeading", "patchFrontmatter", "deletePath", "movePath"].includes(action)
+        && error instanceof VaultError && ["INDEX_ERROR", "CLEANUP_ERROR"].includes(code)
+        && error.details && typeof error.details === "object" && "committed" in error.details && error.details.committed === true) {
+        throw new VaultError("Write committed; check the current revision.", { code, details: { committed: true } });
+      }
       throw new VaultError(safeCode === "ACCESS_DENIED" ? "Request authorization denied." : "Authorized vault operation failed.", { code: safeCode });
     } finally {
       // Optional owner-side audit sink sees only fixed action + outcome.
