@@ -20,7 +20,7 @@ export class VaultAccessPolicy {
     this.writePrefixes = writePaths.map(normalizeRelative).filter(Boolean);
   }
 
-  public async resolve(input: string, access: Access, mustExist: boolean, denyRoot = false): Promise<{ relative: string; absolute: string }> {
+  public async resolve(input: string, access: Access, mustExist: boolean, denyRoot = false): Promise<{ relative: string; absolute: string; canonical: string }> {
     const relative = this.authorize(input, access);
     const absolute = path.resolve(this.root, ...relative.split("/").filter(Boolean));
     this.assertInside(absolute);
@@ -32,7 +32,7 @@ export class VaultAccessPolicy {
       throw new VaultError("Deleting or moving the vault root is not allowed.", { code: "ACCESS_DENIED" });
     }
     if (mustExist && !(await exists(absolute))) throw new VaultError(`Path does not exist: ${relative}`, { code: "NOT_FOUND" });
-    return { relative, absolute };
+    return { relative, absolute, canonical };
   }
 
   /** Allows walking ancestors of read scopes without authorizing their contents. */
