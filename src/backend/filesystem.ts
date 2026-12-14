@@ -244,8 +244,8 @@ export class FilesystemVaultBackend implements VaultBackend {
     const source = await this.accessPolicy.resolve(sourceInput, "write", true, true);
     const destination = await this.accessPolicy.resolve(destinationInput, "write", false, true);
     return this.withPathLock(`${source.relative}->${destination.relative}`, async () => {
-      await this.accessPolicy.resolve(sourceInput, "write", true, true);
-      await this.accessPolicy.resolve(destinationInput, "write", false, true);
+      const { canonical: canonicalSource } = await this.accessPolicy.resolve(sourceInput, "write", true, true);
+      const { canonical: canonicalDestination } = await this.accessPolicy.resolve(destinationInput, "write", false, true);
       const sourceStat = await fs.stat(source.absolute);
       if (sourceStat.isFile()) requireRevision(options.expectedRevision, await revisionForFile(source.absolute, this.config.maxFileSizeBytes));
       const destinationExists = await exists(destination.absolute);
@@ -255,14 +255,26 @@ export class FilesystemVaultBackend implements VaultBackend {
         if (!destinationStat.isFile()) throw new VaultError("Overwriting a destination folder is not supported.", { code: "ACCESS_DENIED" });
         requireRevision(options.expectedDestinationRevision, await revisionForFile(destination.absolute, this.config.maxFileSizeBytes));
       }
-      if (sourceStat.isDirectory()) await this.assertWritableTree(source.absolute);
-      await this.revalidateAuthorization();
-      await fs.mkdir(path.dirname(destination.absolute), { recursive: true });
+      if (sourceStat.isDirectory()) {
+        if (pathsOverlap(source.absolute, destination.absolute) || pathsOverlap(canonicalSource, canonicalDestination)) {
+          throw new VaultError("Cannot move a folder into itself.", { code: "INVALID_PATH" });
+        }
+        await this.assertWritableTree(source.absolute);
+      }
       const movedFiles = sourceStat.isDirectory() ? await countFiles(source.absolute, this.config.maxTreeEntries) : 1;
       if (source.absolute !== destination.absolute) {
-        const canonicalSource = await fs.realpath(source.absolute);
         await this.revalidateAuthorization();
-        await fs.rename(source.absolute, destination.absolute);
+        const parent = path.dirname(destination.absolute);
+        const firstCreated = await fs.mkdir(parent, { recursive: true });
+        try {
+          await this.revalidateAuthorization();
+          await fs.rename(source.absolute, destination.absolute);
+        } catch (error) {
+          // Only remove empty directories created by this call, never existing
+          // parents or a directory that another writer has since populated.
+          if (firstCreated) await removeNewParents(parent, firstCreated);
+          throw error;
+        }
         await this.synchronizeCommitted([source.absolute, canonicalSource, destination.absolute], sourceStat.isDirectory());
       }
       return { sourcePath: source.relative, destinationPath: destination.relative, kind: sourceStat.isDirectory() ? "folder" as const : "file" as const, movedFiles };
@@ -434,6 +446,15 @@ export class FilesystemVaultBackend implements VaultBackend {
     } finally {
       await releaseMutation();
     }
+  }
+}
+
+async function removeNewParents(leaf: string, first: string): Promise<void> {
+  const relative = path.relative(first, leaf);
+  if (path.isAbsolute(relative) || relative === ".." || relative.startsWith(`..${path.sep}`)) return;
+  for (let current = leaf; ; current = path.dirname(current)) {
+    try { await fs.rmdir(current); } catch { return; }
+    if (path.relative(first, current) === "") return;
   }
 }
 
