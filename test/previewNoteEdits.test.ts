@@ -21,25 +21,30 @@ const plan = {
 it("previews ordered edits without a mutation and requires a fresh revision to apply", async () => {
   fixture = await workflowFixture({ autoAgentEditAt: true });
   const note = path.join(fixture.vault, plan.path);
-  const before = await fs.stat(note);
-  const sync = vi.spyOn(VaultSearchService.prototype, "synchronize");
-  const rename = vi.spyOn(fs, "rename");
-  const result = await fixture.call("preview_note_edits", plan);
-  expect(result.structuredContent).toMatchObject({ revision: plan.expected_revision, changed: true, truncated: false, timestamp_at_apply: true });
-  const diff = z.object({ diff: z.string() }).parse(result.structuredContent).diff;
-  expect(diff).toContain("--- a/BOM-CRLF.md\n+++ b/BOM-CRLF.md\n@@");
-  expect(diff).toContain("+status: done");
-  expect(diff).toContain("+agents_edit_at:");
-  expect(diff).not.toContain("draft");
-  expect(diff).toContain("+First\r\n+Next 🚀");
-  expect(diff).toContain("-Old\r\n");
-  expect(sync).not.toHaveBeenCalled();
-  expect(rename).not.toHaveBeenCalled();
-  expect((await fs.stat(note)).mtimeMs).toBe(before.mtimeMs);
-  expect(revisionOf(await fixture.bytes(plan.path))).toBe(plan.expected_revision);
-  await fs.appendFile(note, "External change");
-  for (const name of ["preview_note_edits", "apply_note_edits"]) {
-    expect(JSON.stringify((await fixture.call(name, plan)).content)).toContain("CONFLICT");
+  const handle = await fs.open(note, "a+");
+  try {
+    const before = await handle.stat();
+    const sync = vi.spyOn(VaultSearchService.prototype, "synchronize");
+    const rename = vi.spyOn(fs, "rename");
+    const result = await fixture.call("preview_note_edits", plan);
+    expect(result.structuredContent).toMatchObject({ revision: plan.expected_revision, changed: true, truncated: false, timestamp_at_apply: true });
+    const diff = z.object({ diff: z.string() }).parse(result.structuredContent).diff;
+    expect(diff).toContain("--- a/BOM-CRLF.md\n+++ b/BOM-CRLF.md\n@@");
+    expect(diff).toContain("+status: done");
+    expect(diff).toContain("+agents_edit_at:");
+    expect(diff).not.toContain("draft");
+    expect(diff).toContain("+First\r\n+Next 🚀");
+    expect(diff).toContain("-Old\r\n");
+    expect(sync).not.toHaveBeenCalled();
+    expect(rename).not.toHaveBeenCalled();
+    expect((await handle.stat()).mtimeMs).toBe(before.mtimeMs);
+    expect(revisionOf(await handle.readFile())).toBe(plan.expected_revision);
+    await handle.appendFile("External change");
+    for (const name of ["preview_note_edits", "apply_note_edits"]) {
+      expect(JSON.stringify((await fixture.call(name, plan)).content)).toContain("CONFLICT");
+    }
+  } finally {
+    await handle.close();
   }
 });
 
