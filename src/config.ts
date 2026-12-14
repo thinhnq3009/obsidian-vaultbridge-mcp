@@ -203,7 +203,10 @@ export function parseCliArgs(argv: string[]): CliOverrides {
     if (argument === "--http" || argument === "--stdio") { overrides.MCP_TRANSPORT = argument.slice(2); continue; }
     if (argument === "--read-only") { overrides.READ_ONLY = "true"; continue; }
     if (argument === "--colorful") { overrides.COLORFUL_LOGS = "true"; continue; }
-    const [rawKey, inlineValue] = argument.slice(2).split("=", 2);
+    // Only the first '=' is syntax. Paths and option values can contain more.
+    const separator = argument.indexOf("=");
+    const rawKey = argument.slice(2, separator === -1 ? undefined : separator);
+    const inlineValue = separator === -1 ? undefined : argument.slice(separator + 1);
     const candidate = inlineValue ?? argv[index + 1];
     const value = inlineValue ?? (candidate && !candidate.startsWith("--") ? candidate : undefined);
     if (inlineValue === undefined && value !== undefined) index += 1;
