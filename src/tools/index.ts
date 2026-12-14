@@ -3,6 +3,7 @@ import { registerAddCanvasEdgeTool } from "./addCanvasEdge.js";
 import { registerAddCanvasNodeTool } from "./addCanvasNode.js";
 import { registerAppendToNoteTool } from "./appendToNote.js";
 import { registerApplyNoteEditsTool, registerPreviewNoteEditsTool } from "./applyNoteEdits.js";
+import { registerBacklinksTool } from "./backlinks.js";
 import { registerCreateCanvasTool } from "./createCanvas.js";
 import { registerDeleteCanvasTool } from "./deleteCanvas.js";
 import { registerDeletePathTool } from "./deletePath.js";
@@ -38,6 +39,7 @@ export const toolRegistrars: ToolRegistrar[] = [
   registerReadNoteTool,
   registerReadNoteSectionTool,
   registerReadNoteMetadataTool,
+  registerBacklinksTool,
   registerReadCanvasTool,
   registerWriteNoteTool,
   registerWriteNotesBulkTool,
