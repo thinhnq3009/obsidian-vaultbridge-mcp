@@ -25,10 +25,16 @@ The server auto-detects a single open Obsidian vault from Obsidian's local regis
 npx obsidian-vaultbridge-mcp@0.1.0 --vault "C:/Users/me/Documents/My Vault"
 ```
 
-Environment equivalent override:
+Environment override in **Bash** (for this command only):
 
 ```bash
-VAULT_PATH=C:/Users/me/Documents/My Vault
+VAULT_PATH="/home/me/Documents/My Vault" npx obsidian-vaultbridge-mcp@0.1.0
+```
+
+In **PowerShell** (for this shell session):
+
+```powershell
+$env:VAULT_PATH = 'C:/Users/me/Documents/My Vault'
 npx obsidian-vaultbridge-mcp@0.1.0
 ```
 
@@ -189,7 +195,7 @@ Core tools retain their existing names:
 
 Filesystem health opens the vault directory and, unless read-only, performs an isolated cache write. Both `scan` (in-memory snapshot) and `ready` (indexed) are healthy search states. `disabled` means no search service, `building` is not yet ready, and `degraded` signals a fault even when fallback scanning still works. These three states do not pass the filesystem health check.
 
-`obsidian_get_active_file` and `obsidian_open_file` are listed for compatibility but return errors in filesystem mode. They work only with an active Obsidian Local REST runtime. Their presence in the tool list does not imply standalone support.
+`obsidian_get_active_file` and `obsidian_open_file` are listed for compatibility but return errors in filesystem mode. The deprecated Local REST backend supports only `obsidian_open_file` with Obsidian and the plugin running. It returns `UNSUPPORTED_CAPABILITY` for active-file reads because it cannot authorize the file before fetching its body.
 
 ### Safe update example
 
@@ -455,7 +461,13 @@ Please follow the [Conventional Commit, pull request and issue-linking guideline
 
 The [test suite](https://github.com/thinhnq3009/obsidian-vaultbridge-mcp/tree/develop/test) uses Vitest with V8 coverage. It exercises filesystem/revision safety, Markdown/YAML, search scopes and freshness, Canvas, MCP STDIO/HTTP, and known compatibility-adapter limitations. Tests use temporary synthetic vaults. Passing characterization tests for a known limitation do not mean that limitation is fixed.
 
-[CI](https://github.com/thinhnq3009/obsidian-vaultbridge-mcp/actions/workflows/ci.yml) runs on Ubuntu, macOS and Windows with Node 22.23.4/24.22.1. It builds, tests, lints, audits production dependencies, checks the pack manifest and installs an actual tarball into a separate consumer for an `npx` MCP smoke test of both executable names. Tests stay in GitHub and are not shipped in the npm tarball.
+[CI](https://github.com/thinhnq3009/obsidian-vaultbridge-mcp/actions/workflows/ci.yml) runs on Ubuntu with Node 24.22.1 for pull requests targeting `develop` or
+`main` and pushes to `main`. It builds, tests, lints, audits dependencies,
+checks the pack manifest and tests both executable names in a separate npm
+consumer. The manual [Publish npm workflow](https://github.com/thinhnq3009/obsidian-vaultbridge-mcp/actions/workflows/publish.yml)
+requires the full Ubuntu/macOS/Windows × Node 22.23.4/24.22.1 matrix before
+publication. Passing PR CI alone is not release validation. Tests stay in
+GitHub and are not shipped in the npm tarball.
 
 ```bash
 npm ci
