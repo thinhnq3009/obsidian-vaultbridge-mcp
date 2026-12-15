@@ -87,6 +87,13 @@ function openPrivateFile(file: string): number {
   }
 }
 
+function assertEmptyReservation(file: string, fd: number): void {
+  const reserved = fs.fstatSync(fd);
+  assertPrivateStat(reserved);
+  assertIdentity(file, reserved);
+  if (reserved.size !== 0) throw new Error("Owner auth database changed during initialization");
+}
+
 function readSessionKey(file: string): string {
   const fd = openPrivateFile(file);
   try {
@@ -112,38 +119,68 @@ function readSessionKey(file: string): string {
   }
 }
 
-export async function openAuthStorage(directory: string, vaultPath: string) {
-  assertOutsideVault(directory, vaultPath);
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const stat = fs.lstatSync(directory);
+function checkPrivateDirectory(directory: string, expected?: fs.BigIntStats): fs.BigIntStats {
+  const stat = fs.lstatSync(directory, { bigint: true });
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe owner auth directory");
-  if (process.platform !== "win32" && ((stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.())) {
+  if (expected && (stat.dev !== expected.dev || stat.ino !== expected.ino)) {
+    throw new Error("Owner auth directory changed while acquiring its lock");
+  }
+  if (process.platform !== "win32" && ((stat.mode & 0o077n) !== 0n || stat.uid !== BigInt(process.getuid?.() ?? -1))) {
     throw new Error("Owner auth directory must be owned by this user with mode 0700");
   }
   for (const name of ["session.key", "auth.sqlite", "auth.sqlite-wal", "auth.sqlite-shm", "setup-token"]) {
-    const file = path.join(directory, name);
-    privateEntry(file);
+    privateEntry(path.join(directory, name));
   }
+  return stat;
+}
+
+export async function openAuthStorage(directory: string, vaultPath: string) {
+  assertOutsideVault(directory, vaultPath);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const stat = checkPrivateDirectory(directory);
   restrictWindowsAccess(directory, true);
   const release = await lockfile.lock(directory, { realpath: true, retries: 0 });
   let database: DatabaseSync | undefined;
   let databaseFd: number | undefined;
   try {
+    // Acquiring the process lock yields. Recheck the same private directory
+    // before any credential/database operation uses its pathname.
+    assertOutsideVault(directory, vaultPath);
+    checkPrivateDirectory(directory, stat);
+    // A Windows DACL is not reflected in POSIX mode bits; reapply only after
+    // verifying both the directory identity and all candidate entries.
+    if (process.platform === "win32") restrictWindowsAccess(directory, true);
     const secretPath = path.join(directory, "session.key");
     const databasePath = path.join(directory, "auth.sqlite");
     if (!privateEntry(secretPath)) {
-      if (privateEntry(databasePath)) throw new Error("Missing owner session key; restore the matching key backup");
+      // Reserve a NEW database atomically before generating a key. An existing
+      // database (even one that appeared after inspection) must never gain a
+      // freshly generated, unrelated session key.
+      try { databaseFd = fs.openSync(databasePath, "wx", 0o600); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+          throw new Error("Missing owner session key; restore the matching key backup", { cause: error });
+        }
+        throw error;
+      }
+      // Keep the reservation pinned through initialization. On any failure,
+      // close via the outer cleanup; never unlink a pathname for rollback.
+      assertEmptyReservation(databasePath, databaseFd);
       fs.writeFileSync(secretPath, randomBytes(48).toString("base64url"), { flag: "wx", mode: 0o600 });
+      assertEmptyReservation(databasePath, databaseFd);
     }
     const secret = readSessionKey(secretPath);
-    if (!privateEntry(databasePath)) fs.closeSync(fs.openSync(databasePath, "wx", 0o600));
-    databaseFd = openPrivateFile(databasePath);
+    if (databaseFd === undefined) {
+      if (!privateEntry(databasePath)) fs.closeSync(fs.openSync(databasePath, "wx", 0o600));
+      databaseFd = openPrivateFile(databasePath);
+    }
     const databaseIdentity = fs.fstatSync(databaseFd);
     for (const file of [databasePath, `${databasePath}-wal`, `${databasePath}-shm`]) {
       privateEntry(file);
     }
     // node:sqlite opens by pathname, not by our descriptor. Verify identity
     // before any PRAGMA, but retain the private-directory/ACL trust boundary.
+    assertIdentity(databasePath, databaseIdentity);
     database = new DatabaseSync(databasePath);
     assertIdentity(databasePath, databaseIdentity);
     database.exec("PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;");

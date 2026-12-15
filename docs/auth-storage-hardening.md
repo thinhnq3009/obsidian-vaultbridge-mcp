@@ -11,7 +11,19 @@ SQLite connection feed the identity provider. Initialization continues to
 require private app data outside the vault, owner-only POSIX permissions or
 Windows DACLs, and an exclusive directory lock.
 
-Changes:
+### #56 — reserve the database before generating its key
+
+When the key is missing, initialization exclusively creates the empty database
+first. A pre-existing database rejects startup without generating a new key.
+The new database descriptor stays open through initialization. On failure,
+the descriptor is closed and the lock released; rollback never unlinks the
+database by pathname. A competing key is preserved, and an interrupted
+initialization may leave an empty reservation. Without a valid key, startup
+then fails closed. Restore a matching backup, or have the owner verify that
+this was an unused new installation before resetting it while stopped.
+This does not make SQLite's pathname-based opening atomic.
+
+### Other storage checks
 
 - Optional-file inspection uses `lstat` and treats only `ENOENT` as absence.
   Dangling links cannot masquerade as missing keys, databases or sidecars.
@@ -33,6 +45,15 @@ oversized keys, restart persistence, exclusive creation, missing-key recovery
 failure, pathname replacement before open and after key open, and dangling
 symlinks. Existing owner-auth coverage retains WAL, migrations, hard-link and
 permission rejection, locking and recovery checks.
+
+### #55 — directory checks after locking
+
+Before any key or database operation, initialization rechecks vault separation,
+directory type and identity (using full-width device and inode values), POSIX
+ownership and permissions, and the expected private files after the asynchronous
+lock acquisition. On Windows the DACL is then reapplied. A failed check releases
+the lock. Disposable tests cover a changed directory, a new vault marker and
+(on POSIX) changed permissions; they are not a Windows ACL sign-off.
 
 ### Remaining trust boundary
 
