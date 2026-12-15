@@ -11,7 +11,19 @@ SQLite connection feed the identity provider. Initialization continues to
 require private app data outside the vault, owner-only POSIX permissions or
 Windows DACLs, and an exclusive directory lock.
 
-Changes:
+### #56 — reserve the database before generating its key
+
+When the key is missing, initialization exclusively creates the empty database
+first. A pre-existing database rejects startup without generating a new key.
+The new database descriptor stays open through initialization. On failure,
+the descriptor is closed and the lock released; rollback never unlinks the
+database by pathname. A competing key is preserved, and an interrupted
+initialization may leave an empty reservation. Without a valid key, startup
+then fails closed. Restore a matching backup, or have the owner verify that
+this was an unused new installation before resetting it while stopped.
+This does not make SQLite's pathname-based opening atomic.
+
+### Other storage checks
 
 - Optional-file inspection uses `lstat` and treats only `ENOENT` as absence.
   Dangling links cannot masquerade as missing keys, databases or sidecars.
@@ -69,15 +81,3 @@ disposition. Alert 7 and alert 8 API reads returned HTTP 404 on November 2,
 2026 with the current CLI credentials; the exact traces and live dispositions
 could not be verified. No alert was dismissed and no review thread resolved.
 Final-SHA CodeQL and reviewer approval remain required for #57.
-
-## #56 — reserve the database before generating its key
-
-When the key is missing, initialization now exclusively creates the empty
-database first. Any existing or concurrently created database rejects startup
-without generating a new key. If exclusive key creation then loses a race, only
-the same still-empty database reservation is removed; the competing key remains.
-A crash between reservation and key creation leaves an empty database and no key
-and intentionally fails closed on restart. Restore a matching backup or, for a
-verified unused initialization only, remove the empty reservation while stopped.
-This is not atomic SQLite pathname opening or a same-user sandbox; those
-previously documented limits and final scanning/review requirements remain.

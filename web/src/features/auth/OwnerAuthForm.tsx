@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { ArrowRight, Eye, EyeOff, LockKeyhole, ShieldCheck, UserRound } from "lucide-react";
 import { VBButton, VBCard, VBInput, VBLabel, VBStatus } from "../../components/vb.js";
@@ -24,11 +24,13 @@ const headings: Record<OwnerFormMode, { title: string; description: string; subm
 function meetsOwnerPasswordPolicy(password: string): boolean {
   const classes = [/[a-z]/u, /[A-Z]/u, /[0-9]/u, /[^a-zA-Z0-9]/u];
   return password.length >= 12 && password.length <= 128
-    && password !== "admin39145" && classes.filter((pattern) => pattern.test(password)).length >= 3;
+    && classes.filter((pattern) => pattern.test(password)).length >= 3;
 }
 
 export function OwnerAuthForm({ mode, busy, cooldownSeconds = 0, error, notice, onSubmit }: OwnerAuthFormProps) {
   const id = useId();
+  const username = useRef<HTMLInputElement>(null);
+  const [showHelp, setShowHelp] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [validationError, setValidationError] = useState("");
   const blocked = busy || cooldownSeconds > 0;
@@ -75,7 +77,7 @@ export function OwnerAuthForm({ mode, busy, cooldownSeconds = 0, error, notice, 
         </div>
         {mode === "recover" && (
           <VBStatus className="mt-5">
-            Stop the owner service, restart it with <code>--recover-owner</code>, then use the one-time token from its protected local file.
+            Use the one-time token from the protected local file created when you started recovery on this device.
             Tokens expire after 10 minutes. Recovery is not available by email or over the internet.
           </VBStatus>
         )}
@@ -91,7 +93,7 @@ export function OwnerAuthForm({ mode, busy, cooldownSeconds = 0, error, notice, 
                 <VBLabel htmlFor={`${id}-username`}>Username</VBLabel>
                 <div className="relative">
                   <UserRound className="vb-input-icon" size={18} aria-hidden="true" />
-                  <VBInput id={`${id}-username`} name="username" autoComplete="username" maxLength={254}
+                  <VBInput ref={username} id={`${id}-username`} name="username" autoComplete="username" maxLength={254}
                     required disabled={blocked} className="vb-field-with-icon" aria-describedby={error ? `${id}-error` : undefined} />
                 </div>
               </div>
@@ -138,10 +140,23 @@ export function OwnerAuthForm({ mode, busy, cooldownSeconds = 0, error, notice, 
         {mode === "login" && (
           <div className="vb-auth-footer mt-6">
             <div className="vb-divider">LOCAL OWNER ACCESS</div>
-            <button type="button" className="vb-button vb-button-ghost vb-recovery"
-              onClick={() => { window.location.assign(`/recover${window.location.search}`); }}>
-              Need help accessing your vault?
+            <button type="button" className="vb-button vb-button-ghost vb-recovery" disabled={busy}
+              aria-expanded={showHelp} aria-controls={`${id}-help`}
+              onClick={() => {
+                setShowHelp(!showHelp);
+                if (showHelp) username.current?.focus();
+              }}>
+              {showHelp ? "Back to sign-in" : "Need help accessing your vault?"}
             </button>
+            <section id={`${id}-help`} hidden={!showHelp} aria-labelledby={`${id}-help-title`}
+              className="vb-muted text-left text-sm">
+              <h2 id={`${id}-help-title`} className="font-semibold">Local owner recovery</h2>
+              <p className="mt-2">On the computer running VaultBridge, follow the local recovery guide in the
+                VaultBridge documentation for the same vault and owner directory. Email and online resets
+                are not available.</p>
+              <p className="mt-2">The one-time token expires after 10 minutes. Keep it private.
+                Recovery signs out all sessions and revokes local client grants.</p>
+            </section>
             <p className="vb-security-note vb-muted flex items-center gap-3 text-xs">
               <ShieldCheck size={26} className="shrink-0" aria-hidden="true" />
               <span>Local-only owner portal.<br />Your vault remains on your device.</span>
