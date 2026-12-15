@@ -77,16 +77,29 @@ Its `enroll()` read `setup-token` from a disposable `mkdtemp` fixture and
 passed it to `post("/setup", ...)`. The listener in `src/auth/http.ts` binds
 the numeric address `127.0.0.1` and derives `origin` from that bound port.
 No real vault or user setup token is used by this fixture. The current
-bootstrap no longer uses that historical enrollment flow, but recovery still
-sends a disposable file token, so changing line numbers is not remediation.
+bootstrap no longer uses that enrollment flow. The recovery fixture now
+keeps its disposable file token in process: the HTTP request carries an
+independent, randomly generated marker. A test-only wrapper checks the marker
+and calls the real owner service with the local token. The wrapper is
+restored after the test. Production token handling is unchanged.
 
-The test POST helper now explicitly rejects any URL outside its exact numeric
-loopback origin, including alternate ports, and disables following redirects.
-A regression verifies invalid targets are rejected before `fetch` is called.
-Successful recovery and session invalidation coverage is retained.
+The test still exercises the HTTP route, password replacement and revocation
+of the prior session. It verifies rejection of an incorrect marker, replay
+after success, and expiry at the service boundary. The original file value
+is never passed to the request helper. The POST helper separately enforces
+the fixture's exact numeric loopback origin and port, uses a one-off HTTP
+agent, and rejects redirects. Its tests cover alternate targets, the Node
+environment-proxy mode, and redirect refusal with synthetic data.
 
-This supports a bounded local-fixture interpretation, **not** a scanner
-disposition. Alert 7 and alert 8 API reads returned HTTP 404 on November 2,
-2026 with the current CLI credentials; the exact traces and live dispositions
-could not be verified. No alert was dismissed and no review thread resolved.
-Final-SHA CodeQL and reviewer approval remain required for #57.
+The earlier PR #84 scan flagged `test/loopbackRequest.ts` (alert #20).
+These changes remove the source-to-request dependency rather than suppressing
+a query. Confirm final-SHA CodeQL and obtain independent review before
+closing #57. A passing workflow alone is not a scanner disposition.
+
+Historical flow: PR #54 head `c02b0bd0b7a29f5be561c7e9dd22f562606dca59`,
+`test/ownerAuth.test.ts:47`, alert 9, conversation
+https://github.com/thinhnq3009/obsidian-vaultbridge-mcp/pull/54#discussion_r4380176611.
+On 2026-11-03 the alert API reported historical alert 9 dismissed, with its
+latest develop instance at `79d9c56`. This is not reviewer approval or a
+remediation verdict. No alert disposition or conversation was changed; check
+the final PR's CodeQL and independently review the evidence before closure.
