@@ -150,7 +150,10 @@ export async function startHttpServer(config: AppConfig, options: { createApplic
       } catch { response.status(403).json({ error: "No authorized vault grant" }); return; }
     }
     diagnostics.stage(response, "mcp_transport");
-    const server = createMcpServer(backend, { colorfulLogs: config.colorfulLogs });
+    const server = createMcpServer(backend, {
+      colorfulLogs: config.colorfulLogs,
+      scopedDiscovery: mode === "oauth" && config.mcpOauthScopedDiscovery === true,
+    });
     const transport = new StreamableHTTPServerTransport();
     response.on("close", () => { void transport.close(); void server.close(); });
     try {

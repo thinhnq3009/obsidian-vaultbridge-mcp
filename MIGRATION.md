@@ -1,13 +1,13 @@
 # Migrating to Obsidian VaultBridge MCP
 
-The standalone architecture changes the default from Obsidian Local REST API to direct filesystem access. The current package line remains `0.1.0-alpha.*`; the previous source declaration of `1.0.0` was not an approved stable VaultBridge release.
+The standalone architecture changes the default from Obsidian Local REST API to direct filesystem access. The published local package is [v0.1.0](https://github.com/thinhnq3009/obsidian-vaultbridge-mcp/releases/tag/v0.1.0). Older alpha instructions are historical; the previous source declaration of `1.0.0` was not an approved stable VaultBridge release.
 
 ## Package and executable names
 
-- Install `obsidian-vaultbridge-mcp@alpha` explicitly, or pin a reviewed prerelease version.
-- Update MCP client package arguments from `obsidian-local-rest-mcp` to `obsidian-vaultbridge-mcp@alpha`. `npx obsidian-local-rest-mcp` still resolves the separate legacy npm package; adding an alias here cannot redirect that registry name.
-- This package installs both `obsidian-vaultbridge-mcp` and the deprecated `obsidian-local-rest-mcp` executable alias to the same entrypoint. Existing direct executable configurations can keep working after installing the new package. No alias removal is scheduled in this prerelease line.
-- For an explicit legacy executable invocation from the new package: `npx --package=obsidian-vaultbridge-mcp@alpha obsidian-local-rest-mcp --vault /path/to/test-vault`.
+- Pin `obsidian-vaultbridge-mcp@0.1.0` for local use.
+- Update MCP client package arguments from `obsidian-local-rest-mcp` to `obsidian-vaultbridge-mcp@0.1.0`. `npx obsidian-local-rest-mcp` still resolves the separate legacy npm package; adding an alias here cannot redirect that registry name.
+- This package installs both `obsidian-vaultbridge-mcp` and the deprecated `obsidian-local-rest-mcp` executable alias to the same entrypoint. Existing direct executable configurations can keep working after installing the new package. No alias removal is scheduled for this release.
+- For an explicit legacy executable invocation from the new package: `npx --package=obsidian-vaultbridge-mcp@0.1.0 obsidian-local-rest-mcp --vault /path/to/test-vault`.
 - A global install may conflict with an already installed old executable. Remove the legacy global package before installing the new one; do not use `--force` to silently overwrite it.
 - Repository, homepage and issue links now target [obsidian-vaultbridge-mcp](https://github.com/thinhnq3009/obsidian-vaultbridge-mcp). This task does not rename or republish the old npm package.
 - The MCP server handshake now reports the package name/version. Tool names remain unchanged.
@@ -119,27 +119,16 @@ from a different snapshot. Provider migrations are library-managed and not assum
 to be reversible. Restoring a snapshot can resurrect old sessions; after rollback,
 use local owner recovery to replace the password and revoke every session.
 
-### First run, crash recovery, and sessions
+### First run, recovery, and sessions
 
-`node dist/index.js owner-auth --vault /absolute/path` creates one owner automatically
-if none exists. Optional `MCP_OWNER_USERNAME` and `MCP_OWNER_PASSWORD` apply only
-on that first creation; otherwise the publicly known `obsidian-admin` /
-`admin39145` credentials require immediate local rotation before OAuth or MCP
-vault access. Existing SQLite owners, credentials, IDs, and grants are not reset
-by ENV changes. Legacy email owners remain supported. There is no first-run
-setup token or registration endpoint. Do not delete `auth.sqlite` to reset a
-password; restore the entire directory from a consistent backup instead.
+Configure a unique owner password locally before the first startup. If the owner
+was created with the legacy fallback, rotate its password before consenting to
+OAuth. Changes to environment variables do not reset existing owners,
+credentials, IDs, or grants.
 
-Forgotten password: stop the owner service, then run `owner-auth --recover-owner`
-with the same vault/data location. Read the new protected token file and choose a
-new password in `/login`. This changes only the existing owner's password, revokes
-all sessions, and consumes the token atomically with respect to other requests.
-The recovery token expires after ten minutes; a crashed process can leave a stale
-`setup-token` file. Verify the old process is stopped, wait for the lock stale
-timeout, and remove only that stale token file before a new recovery attempt.
-No unauthenticated remote reset/signup/admin endpoint is mounted on the MCP listener.
-If `session.key` is lost, restore the matching backup; generating an unrelated key
-is not a supported recovery method.
+For recovery, use the supported local owner workflow. Keep login and recovery
+details private. Back up the entire stopped owner data directory, and restore
+only a matching backup; do not reset access by deleting individual files.
 
 Sessions are provider-generated opaque tokens in HttpOnly, SameSite=Strict cookies,
 with an 8-hour lifetime and no client-side session cache. HTTPS origins use Secure

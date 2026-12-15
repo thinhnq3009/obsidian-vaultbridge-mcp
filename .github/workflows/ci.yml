@@ -32,6 +32,7 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: node -e "if (process.versions.node !== '${{ matrix.node }}') process.exit(1)"
+      - run: node scripts/check-auth-deps.mjs
       - run: npm ci
       - run: npm ci --prefix scripts/spikes/better-auth-sdk-v2
       - run: npm --prefix scripts/spikes/better-auth-sdk-v2 run smoke
@@ -39,7 +40,8 @@ jobs:
       - run: node --input-type=module -e "import('./dist/runtime.js').then(m => m.assertSupportedNode())"
       - run: npx vitest run test/windowsPermissions.test.ts
       - run: npm test -- --maxWorkers=2
-      - run: npm run smoke:oauth
+      - name: Native OAuth smoke (loopback only, fixture client metadata)
+        run: npm run smoke:oauth
       - run: npm run lint
       - run: npm pack --dry-run
       - run: npm run smoke:package
@@ -52,6 +54,7 @@ jobs:
         with:
           node-version: 24.22.1
           cache: npm
+      - run: node scripts/check-auth-deps.mjs
       - run: npm ci --ignore-scripts
       - run: npm audit --omit=dev --audit-level=high
       - run: npm audit --audit-level=high
