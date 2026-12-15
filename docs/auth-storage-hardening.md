@@ -46,6 +46,15 @@ failure, pathname replacement before open and after key open, and dangling
 symlinks. Existing owner-auth coverage retains WAL, migrations, hard-link and
 permission rejection, locking and recovery checks.
 
+### #55 — directory checks after locking
+
+Before any key or database operation, initialization rechecks vault separation,
+directory type and identity (using full-width device and inode values), POSIX
+ownership and permissions, and the expected private files after the asynchronous
+lock acquisition. On Windows the DACL is then reapplied. A failed check releases
+the lock. Disposable tests cover a changed directory, a new vault marker and
+(on POSIX) changed permissions; they are not a Windows ACL sign-off.
+
 ### Remaining trust boundary
 
 `node:sqlite` accepts a **pathname**, not an already-validated descriptor.
