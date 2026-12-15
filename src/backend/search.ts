@@ -18,6 +18,7 @@ type SearchDocument = {
   id: string;
   path: string;
   title: string;
+  modifiedMs: number;
   content: string;
   tags: string[];
   frontmatter: Record<string, unknown>;
@@ -46,7 +47,7 @@ const MAX_SEARCH_BATCH = 50;
 
 export class VaultSearchService {
   private readonly documents = new Map<string, SearchDocument>();
-  private miniSearch = createMiniSearch();
+  private miniSearch: MiniSearch<SearchDocument> | undefined;
   private watcher: FSWatcher | undefined;
   private effectiveMode: "scan" | "indexed" = "scan";
   private state: "scan" | "ready" | "building" | "degraded" = "scan";
@@ -178,20 +179,23 @@ export class VaultSearchService {
         if (await authorization.allowsPath(path.join(this.vaultRoot, document.path))) documents.set(id, document);
       }
     }
-    let index = this.miniSearch;
-    if (authorization && this.effectiveMode === "indexed") {
-      index = createMiniSearch();
-      index.addAll([...documents.values()]);
-    }
     const exact = query.match === "exact" || query.caseSensitive === true;
-    let results = this.effectiveMode === "indexed" && !exact && query.query?.trim()
-      ? index.search(query.query, { prefix: true, fuzzy: 0.2 }).map((result) => ({ document: documents.get(String(result.id)), score: result.score }))
-      : [...documents.values()].map((document) => ({ document, score: 1 }));
+    let results: Array<{ document: SearchDocument | undefined; score: number; matchOffset?: number }>;
+    if (this.effectiveMode === "indexed" && !exact && query.query?.trim()) {
+      // Only unscoped calls share an index. A scoped fuzzy call must rank
+      // against its own current authorized corpus, never the global index.
+      const index = authorization ? buildMiniSearch(documents) : (this.miniSearch ??= buildMiniSearch(documents));
+      results = index.search(query.query, { prefix: true, fuzzy: 0.2 })
+        .map((result) => ({ document: documents.get(String(result.id)), score: result.score }));
+    } else {
+      results = [...documents.values()].map((document) => ({ document, score: 1 }));
+    }
 
     const needle = query.query?.trim();
     results = results.filter((candidate) => {
       const document = candidate.document;
       if (!document) return false;
+      if (query.modifiedSince !== undefined && document.modifiedMs < query.modifiedSince) return false;
       if (query.folder && !(document.path === query.folder || document.path.startsWith(`${query.folder.replace(/\/$/u, "")}/`))) return false;
       if (query.tag && !document.tags.includes(query.tag.replace(/^#/u, ""))) return false;
       if (query.frontmatter && !Object.entries(query.frontmatter).every(([key, value]) => deepEqual(document.frontmatter[key], value))) return false;
@@ -208,7 +212,12 @@ export class VaultSearchService {
         // this batch must not reuse a snapshot authorized before the worker ran.
         if (await this.pruneUnauthorized() && this.effectiveMode === "indexed") await this.persist();
       });
-      results = results.filter((candidate, index) => matches.has(index) && this.documents.has(candidate.document!.path));
+      results = results.filter((candidate, index) => {
+        const offset = matches.get(index);
+        if (offset === undefined || !this.documents.has(candidate.document!.path)) return false;
+        candidate.matchOffset = offset;
+        return true;
+      });
     }
 
     // Filesystem aliases and consent can change while regex workers run.
@@ -220,14 +229,21 @@ export class VaultSearchService {
       results = results.filter((candidate) => candidate.document && allowed.has(candidate.document.path));
       authorization.assertActive();
     }
-    if (query.sort === "path") results.sort((left, right) => left.document!.path.localeCompare(right.document!.path));
+    if (query.sort === "modified_desc") {
+      results.sort((left, right) => {
+        const a = left.document!;
+        const b = right.document!;
+        return b.modifiedMs - a.modifiedMs || a.path.localeCompare(b.path) || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+      });
+    } else if (query.sort === "path") results.sort((left, right) => left.document!.path.localeCompare(right.document!.path));
     else results.sort((left, right) => right.score - left.score || left.document!.path.localeCompare(right.document!.path));
 
     const page = results.slice(offset, offset + query.limit);
-    const output = page.map(({ document, score }) => ({
+    const output = page.map(({ document, score, matchOffset }) => ({
       path: document!.path,
       score,
-      snippet: buildSnippet(document!.content, needle ?? query.regex ?? ""),
+      ...(query.modifiedSince !== undefined || query.sort === "modified_desc" ? { modified_at: new Date(document!.modifiedMs).toISOString() } : {}),
+      snippet: buildSnippet(document!.content, matchOffset ?? literalOffset(document!.content, needle, query.caseSensitive)),
     }));
     const nextOffset = offset + output.length;
     return {
@@ -348,15 +364,9 @@ export class VaultSearchService {
 
   private async scanDocuments(files?: string[]): Promise<void> {
     this.documents.clear();
-    this.miniSearch = createMiniSearch();
+    this.miniSearch = undefined;
     const candidates = files ?? await collectMarkdownFiles(this.vaultRoot, this.maxFileSizeBytes, this.accessPolicy);
     for (const absolutePath of candidates) await this.upsert(absolutePath);
-    this.rebuildMiniSearch();
-  }
-
-  private rebuildMiniSearch(): void {
-    this.miniSearch = createMiniSearch();
-    this.miniSearch.addAll([...this.documents.values()]);
   }
 
   private async upsert(absolutePath: string): Promise<void> {
@@ -404,14 +414,15 @@ export class VaultSearchService {
         id: relative,
         path: relative,
         title: path.basename(relative, path.extname(relative)),
+        modifiedMs: Math.trunc(current.mtimeMs),
         content,
         tags: metadata.tags,
         frontmatter: metadata.frontmatter,
       };
       const previous = this.documents.get(relative);
       this.documents.set(relative, document);
-      if (previous && this.miniSearch.has(previous.id)) this.miniSearch.replace(document);
-      else this.miniSearch.add(document);
+      if (previous && this.miniSearch?.has(previous.id)) this.miniSearch.replace(document);
+      else this.miniSearch?.add(document);
     } catch (error) {
       // A missing path/link can race with a commit. Unexpected read/index errors
       // must reach synchronize; success must never conceal a stale snapshot.
@@ -423,7 +434,7 @@ export class VaultSearchService {
   private remove(absolutePath: string): void {
     const relative = toVaultPath(path.relative(this.vaultRoot, absolutePath));
     const previous = this.documents.get(relative);
-    if (previous && this.miniSearch.has(previous.id)) this.miniSearch.discard(previous.id);
+    if (previous && this.miniSearch?.has(previous.id)) this.miniSearch.discard(previous.id);
     this.documents.delete(relative);
   }
 
@@ -491,8 +502,10 @@ export class VaultSearchService {
   }
 }
 
-function createMiniSearch(): MiniSearch<SearchDocument> {
-  return new MiniSearch<SearchDocument>({ fields: ["title", "path", "content", "tags"], storeFields: ["path"], tokenize: (value) => value.toLowerCase().split(/[^\p{L}\p{N}_/-]+/u).filter(Boolean) });
+function buildMiniSearch(documents: ReadonlyMap<string, SearchDocument>): MiniSearch<SearchDocument> {
+  const index = new MiniSearch<SearchDocument>({ fields: ["title", "path", "content", "tags"], storeFields: ["path"], tokenize: (value) => value.toLowerCase().split(/[^\p{L}\p{N}_/-]+/u).filter(Boolean) });
+  index.addAll([...documents.values()]);
+  return index;
 }
 
 async function collectMarkdownFiles(root: string, maxFileSizeBytes: number, policy: VaultAccessPolicy): Promise<string[]> {
@@ -519,10 +532,27 @@ function isExcluded(root: string, absolutePath: string): boolean {
   return parts.some((part) => part === ".obsidian" || part === ".git" || part.startsWith(".obsidian-vault-mcp-"));
 }
 
-function buildSnippet(content: string, needle: string): string {
-  const normalized = needle.replace(/[.*+?^${}()|[\]\\]/gu, "");
-  const index = normalized ? content.toLowerCase().indexOf(normalized.toLowerCase()) : 0;
-  const start = Math.max(0, index - 80);
+function literalOffset(content: string, needle?: string, caseSensitive?: boolean): number {
+  if (!needle) return 0;
+  if (caseSensitive) return content.indexOf(needle);
+  const lower = content.toLowerCase();
+  const offset = lower.indexOf(needle.toLowerCase());
+  if (offset <= 0 || lower.length === content.length) return offset;
+  // Some Unicode lowercase mappings expand (e.g. İ). Convert the match
+  // location back to an offset in the original UTF-16 text before slicing.
+  let original = 0;
+  let folded = 0;
+  for (const character of content) {
+    folded += character.toLowerCase().length;
+    if (folded > offset) return original;
+    original += character.length;
+  }
+  return 0;
+}
+
+function buildSnippet(content: string, offset: number): string {
+  // Path-only, tag-only and nonliteral fuzzy matches preview the beginning.
+  const start = Math.max(0, offset - 80);
   return content.slice(start, start + 240).replace(/\s+/gu, " ").trim();
 }
 

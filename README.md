@@ -25,10 +25,16 @@ The server auto-detects a single open Obsidian vault from Obsidian's local regis
 npx obsidian-vaultbridge-mcp@0.1.0 --vault "C:/Users/me/Documents/My Vault"
 ```
 
-Environment equivalent override:
+Environment override in **Bash** (for this command only):
 
 ```bash
-VAULT_PATH=C:/Users/me/Documents/My Vault
+VAULT_PATH="/home/me/Documents/My Vault" npx obsidian-vaultbridge-mcp@0.1.0
+```
+
+In **PowerShell** (for this shell session):
+
+```powershell
+$env:VAULT_PATH = 'C:/Users/me/Documents/My Vault'
 npx obsidian-vaultbridge-mcp@0.1.0
 ```
 
@@ -189,7 +195,7 @@ Core tools retain their existing names:
 
 Filesystem health opens the vault directory and, unless read-only, performs an isolated cache write. Both `scan` (in-memory snapshot) and `ready` (indexed) are healthy search states. `disabled` means no search service, `building` is not yet ready, and `degraded` signals a fault even when fallback scanning still works. These three states do not pass the filesystem health check.
 
-`obsidian_get_active_file` and `obsidian_open_file` are listed for compatibility but return errors in filesystem mode. They work only with an active Obsidian Local REST runtime. Their presence in the tool list does not imply standalone support.
+`obsidian_get_active_file` and `obsidian_open_file` are listed for compatibility but return errors in filesystem mode. The deprecated Local REST backend supports only `obsidian_open_file` with Obsidian and the plugin running. It returns `UNSUPPORTED_CAPABILITY` for active-file reads because it cannot authorize the file before fetching its body.
 
 ### Safe update example
 
@@ -416,6 +422,7 @@ read/patch/write workaround or claim filesystem atomicity for this adapter.
 - Mutation refresh, watcher refresh, search and explicit rebuild share an ordered queue. Up to 50 queries waiting together share one full authorization pass over the snapshot, followed by serialized result projections. Regex queries recheck authorization after the worker finishes, including timeout and failure paths. A batch closes before authorization begins and at every mutation/rebuild boundary; there is no authorization TTL or reuse for later arrivals. Late watcher events reconcile the current path state rather than replaying historical content or blindly deleting IDs. Existing revision checks, locks, atomic writes and `agents_edit_at` still apply.
 - `obsidian_search` retains mode-specific behavior: scan uses case-insensitive substrings over path/content; indexed uses MiniSearch fuzzy/prefix matching and relevance scores. An old query can still match new content fuzzily; use advanced search for exact qualification.
 - `obsidian_search_content_advanced` uses literal substring qualification over path/content in both modes. `case_sensitive` controls the query and content regex; folder boundaries, tags (optional leading `#`) and frontmatter values are exact filters. Tags/values retain their case and Unicode representation. Filters run before pagination. Exact results have score 1 and path ordering for ties; cursors are offsets for a stable dataset, not snapshots across mutations.
+- In `obsidian_search_content_advanced`, use `{"modified_since":"2026-01-15T12:00:00+07:00","sort":"modified_desc"}` to find recent notes. Both inputs are optional. The inclusive lower bound is ISO 8601 with seconds, optional 1–3 fractional digits, and `Z` or an explicit `±HH:MM` offset. The sort is newest first, then path for ties. Either input requests a UTC `modified_at` timestamp in results; default response shape and ordering are unchanged. These values use the file's modification time at millisecond precision, not `agents_edit_at`. External saves follow the same watcher/rebuild rules as content.
 - Filesystem regex search runs compilation and matching in a disposable worker with a 1,000 ms deadline (including worker startup), a 64 MiB old-generation heap limit, and at most 10,000 candidate notes / 16 MiB of UTF-8 content per query. Folder, tag, frontmatter and literal-query filters narrow candidates before these input limits. Invalid syntax, unsupported patterns, exceeded limits and worker failures return `INVALID_QUERY` without partial results. Timeouts stop the worker before releasing the search queue; other searches and Markdown mutations wait behind that queue while unrelated server operations remain responsive. Successful patterns retain JavaScript Unicode (`u`/`iu`) matching, including lookahead; the existing 256-character limit and heuristic syntax restrictions remain. The syntax filter alone is not a ReDoS guarantee. These limits apply to the filesystem backend, not the deprecated Local REST adapter.
 - External filesystem edits are eventually consistent through watch mode, or require `obsidian_rebuild_search_index` with watch off. Watch ingestion excludes symlinks/junctions and rechecks canonical paths and file identity around reads. These checks reduce replacement races but are not an OS sandbox against a process concurrently changing the filesystem. The strict guarantee applies to one filesystem backend instance; other processes and the deprecated Local REST backend own their search consistency.
 - Ordinary non-Markdown writes and file watcher events skip search synchronization/cache invalidation. Moves involving either a Markdown source or destination, and directory moves/deletes, still reconcile. Cyclic or otherwise non-indexable symlink paths are excluded safely; ELOOP path errors do not disable healthy search, while unexpected storage/index failures still fail closed.
@@ -455,7 +462,13 @@ Please follow the [Conventional Commit, pull request and issue-linking guideline
 
 The [test suite](https://github.com/thinhnq3009/obsidian-vaultbridge-mcp/tree/develop/test) uses Vitest with V8 coverage. It exercises filesystem/revision safety, Markdown/YAML, search scopes and freshness, Canvas, MCP STDIO/HTTP, and known compatibility-adapter limitations. Tests use temporary synthetic vaults. Passing characterization tests for a known limitation do not mean that limitation is fixed.
 
-[CI](https://github.com/thinhnq3009/obsidian-vaultbridge-mcp/actions/workflows/ci.yml) runs on Ubuntu, macOS and Windows with Node 22.23.4/24.22.1. It builds, tests, lints, audits production dependencies, checks the pack manifest and installs an actual tarball into a separate consumer for an `npx` MCP smoke test of both executable names. Tests stay in GitHub and are not shipped in the npm tarball.
+[CI](https://github.com/thinhnq3009/obsidian-vaultbridge-mcp/actions/workflows/ci.yml) runs on Ubuntu with Node 24.22.1 for pull requests targeting `develop` or
+`main` and pushes to `main`. It builds, tests, lints, audits dependencies,
+checks the pack manifest and tests both executable names in a separate npm
+consumer. The manual [Publish npm workflow](https://github.com/thinhnq3009/obsidian-vaultbridge-mcp/actions/workflows/publish.yml)
+requires the full Ubuntu/macOS/Windows × Node 22.23.4/24.22.1 matrix before
+publication. Passing PR CI alone is not release validation. Tests stay in
+GitHub and are not shipped in the npm tarball.
 
 ```bash
 npm ci

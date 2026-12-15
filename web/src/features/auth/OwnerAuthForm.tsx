@@ -24,7 +24,7 @@ const headings: Record<OwnerFormMode, { title: string; description: string; subm
 function meetsOwnerPasswordPolicy(password: string): boolean {
   const classes = [/[a-z]/u, /[A-Z]/u, /[0-9]/u, /[^a-zA-Z0-9]/u];
   return password.length >= 12 && password.length <= 128
-    && password !== "admin39145" && classes.filter((pattern) => pattern.test(password)).length >= 3;
+    && classes.filter((pattern) => pattern.test(password)).length >= 3;
 }
 
 export function OwnerAuthForm({ mode, busy, cooldownSeconds = 0, error, notice, onSubmit }: OwnerAuthFormProps) {
@@ -77,7 +77,7 @@ export function OwnerAuthForm({ mode, busy, cooldownSeconds = 0, error, notice, 
         </div>
         {mode === "recover" && (
           <VBStatus className="mt-5">
-            Stop the owner service, restart it with <code>--recover-owner</code>, then use the one-time token from its protected local file.
+            Use the one-time token from the protected local file created when you started recovery on this device.
             Tokens expire after 10 minutes. Recovery is not available by email or over the internet.
           </VBStatus>
         )}
@@ -151,11 +151,11 @@ export function OwnerAuthForm({ mode, busy, cooldownSeconds = 0, error, notice, 
             <section id={`${id}-help`} hidden={!showHelp} aria-labelledby={`${id}-help-title`}
               className="vb-muted text-left text-sm">
               <h2 id={`${id}-help-title`} className="font-semibold">Local owner recovery</h2>
-              <p className="mt-2">On the computer running VaultBridge, stop the service. Run the VaultBridge CLI
-                with <code>owner-auth --recover-owner</code> using the same vault and auth directory.</p>
-              <p className="mt-2">Open the local address printed by the CLI. Use the one-time token from the
-                protected file within 10 minutes. Never share it. Recovery signs out all sessions and revokes
-                local client grants.</p>
+              <p className="mt-2">On the computer running VaultBridge, follow the local recovery guide in the
+                VaultBridge documentation for the same vault and owner directory. Email and online resets
+                are not available.</p>
+              <p className="mt-2">The one-time token expires after 10 minutes. Keep it private.
+                Recovery signs out all sessions and revokes local client grants.</p>
             </section>
             <p className="vb-security-note vb-muted flex items-center gap-3 text-xs">
               <ShieldCheck size={26} className="shrink-0" aria-hidden="true" />

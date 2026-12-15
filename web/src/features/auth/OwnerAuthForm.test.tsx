@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -14,7 +15,8 @@ describe("real owner credential forms", () => {
     const url = window.location.href;
     render(<OwnerAuthForm mode="login" busy={false} onSubmit={onSubmit} />);
     const identifier = screen.getByLabelText("Username");
-    await user.type(identifier, "local-owner");
+    const username = `owner-${randomUUID()}`;
+    await user.type(identifier, username);
     const help = screen.getByRole("button", { name: "Need help accessing your vault?" });
     expect(help).toHaveAttribute("aria-expanded", "false");
     help.focus();
@@ -22,13 +24,14 @@ describe("real owner credential forms", () => {
     const region = screen.getByRole("region", { name: "Local owner recovery" });
     expect(help).toHaveAttribute("aria-controls", region.id);
     expect(help).toHaveAttribute("aria-expanded", "true");
-    expect(region).toHaveTextContent("owner-auth --recover-owner");
+    expect(region).toHaveTextContent(/local recovery guide/i);
+    expect(region).toHaveTextContent(/same vault/i);
     expect(region).toHaveTextContent("10 minutes");
     expect(screen.queryByLabelText("One-time recovery token")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Back to sign-in" }));
     expect(region).not.toBeVisible();
     expect(identifier).toHaveFocus();
-    expect(identifier).toHaveValue("local-owner");
+    expect(identifier).toHaveValue(username);
     expect(window.location.href).toBe(url);
     expect(onSubmit).not.toHaveBeenCalled();
   });
@@ -37,10 +40,12 @@ describe("real owner credential forms", () => {
     const user = userEvent.setup();
     const onSubmit = vi.fn(() => Promise.resolve());
     render(<OwnerAuthForm mode="login" busy={false} onSubmit={onSubmit} />);
-    await user.type(screen.getByLabelText("Username"), "obsidian-admin");
-    await user.type(screen.getByLabelText("Password"), "disposable-password");
+    const username = `owner-${randomUUID()}`;
+    const password = randomUUID();
+    await user.type(screen.getByLabelText("Username"), username);
+    await user.type(screen.getByLabelText("Password"), password);
     await user.click(screen.getByRole("button", { name: "Sign in securely" }));
-    expect(onSubmit).toHaveBeenCalledWith({ username: "obsidian-admin", password: "disposable-password" });
+    expect(onSubmit).toHaveBeenCalledWith({ username, password });
     expect(screen.getByLabelText("Password")).toHaveAttribute("autocomplete", "current-password");
     expect(screen.queryByText(/preview only/i)).not.toBeInTheDocument();
   });
@@ -51,15 +56,17 @@ describe("real owner credential forms", () => {
     render(<OwnerAuthForm mode="recover" busy={false} onSubmit={onSubmit} />);
     expect(screen.getByText(/protected local file/i)).toBeVisible();
     expect(screen.getByLabelText("One-time recovery token")).toHaveAttribute("type", "password");
-    await user.type(screen.getByLabelText("One-time recovery token"), "one-time-token");
-    await user.type(screen.getByLabelText("New password"), "short");
+    const token = randomUUID();
+    const password = `Aa1!${randomUUID()}`;
+    await user.type(screen.getByLabelText("One-time recovery token"), token);
+    await user.type(screen.getByLabelText("New password"), randomUUID().slice(0, 5));
     await user.click(screen.getByRole("button", { name: "Restore owner access" }));
     expect(onSubmit).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent("at least three character types");
     await user.clear(screen.getByLabelText("New password"));
-    await user.type(screen.getByLabelText("New password"), "A-new-owner-password-456!");
+    await user.type(screen.getByLabelText("New password"), password);
     await user.click(screen.getByRole("button", { name: "Restore owner access" }));
-    expect(onSubmit).toHaveBeenCalledWith({ token: "one-time-token", password: "A-new-owner-password-456!" });
+    expect(onSubmit).toHaveBeenCalledWith({ token, password });
   });
 
   it("requires the current password for forced rotation and disables all controls while busy", () => {

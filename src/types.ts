@@ -35,6 +35,7 @@ export type AppConfig = {
   mcpHttpTlsProxy?: boolean;
   mcpAuthMode?: "oauth" | "token" | "none";
   mcpOauthEnabled?: boolean;
+  mcpOauthScopedDiscovery?: boolean;
   mcpOauthIssuer?: string;
   mcpAuthDirectory?: string;
   mcpOwnerPort?: number;
@@ -138,6 +139,7 @@ export type SearchResult = {
   path: string;
   score?: number;
   snippet?: string;
+  modified_at?: string;
 };
 
 export type NoteStat = {

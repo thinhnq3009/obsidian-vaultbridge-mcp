@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -6,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { chromium } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import { startOwnerServer } from "../dist/auth/http.js";
+import { createOwnerAuth } from "../dist/auth/owner.js";
+import { openAuthStorage } from "../dist/auth/storage.js";
 
 const root = await fs.mkdtemp(path.join(os.tmpdir(), "vaultbridge-fe-002a-"));
 const vaultPath = path.join(root, "vault");
@@ -17,9 +20,35 @@ await fs.chmod(authDirectory, 0o700);
 
 const report = { flow: [], viewports: [], errors: [], signedQueryPreserved: false, cspViolations: 0 };
 const ownerPort = Number(process.env.OWNER_PORT) || 39146;
+const fixturePassword = () => `Aa1!${randomUUID()}`;
+const ownerUsername = `owner-${randomUUID()}`;
+const unknownUsername = `unknown-${randomUUID()}`;
+const rejectedPassword = fixturePassword();
+const initialPassword = fixturePassword();
 let service;
 let browser;
 try {
+  // Keep all credentials unique to this disposable run. The public bootstrap
+  // default is covered independently in test/ownerAuth.test.ts.
+  const owner = await createOwnerAuth({
+    directory: authDirectory,
+    vaultPath,
+    origin: `http://127.0.0.1:${ownerPort}`,
+    ownerUsername,
+    ownerPassword: initialPassword,
+  });
+  await owner.close();
+  // Require rotation for the generated account before starting the UI.
+  const fixture = await openAuthStorage(authDirectory, vaultPath);
+  try {
+    const result = fixture.database.prepare(
+      "UPDATE vaultbridge_owner SET must_change_password = 1 WHERE singleton = 1 AND username = ?",
+    ).run(ownerUsername);
+    assert.equal(result.changes, 1);
+  } finally {
+    await fixture.close();
+  }
+
   service = await startOwnerServer({
     directory: authDirectory,
     vaultPath,
@@ -62,20 +91,20 @@ try {
 
   const loginUrl = page.url();
   await page.getByRole("button", { name: "Need help accessing your vault?" }).click();
-  await page.getByRole("region", { name: "Local owner recovery" }).getByText("owner-auth --recover-owner", { exact: true }).waitFor();
+  await page.getByRole("region", { name: "Local owner recovery" }).getByText(/local recovery guide/i).waitFor();
   assert.equal(await page.locator('input[name="token"]').count(), 0);
   await page.getByRole("button", { name: "Back to sign-in" }).click();
   assert.equal(page.url(), loginUrl);
   assert.equal(await page.getByLabel("Username").evaluate((field) => field.matches(":focus")), true);
   report.flow.push("offline recovery guidance returns to login without exposing a recovery form");
 
-  await page.getByLabel("Username").fill("unknown-owner");
-  await page.getByLabel("Password", { exact: true }).fill("wrong-password");
+  await page.getByLabel("Username").fill(unknownUsername);
+  await page.getByLabel("Password", { exact: true }).fill(rejectedPassword);
   await page.getByRole("button", { name: "Sign in securely" }).click();
   await page.getByRole("alert").getByText("Sign-in unsuccessful. Check your credentials and try again.").waitFor();
   assert.equal(await page.getByLabel("Password", { exact: true }).inputValue(), "");
-  await page.getByLabel("Username").fill("unknown-owner");
-  await page.getByLabel("Password", { exact: true }).fill("wrong-password");
+  await page.getByLabel("Username").fill(unknownUsername);
+  await page.getByLabel("Password", { exact: true }).fill(rejectedPassword);
   await page.getByRole("button", { name: "Sign in securely" }).click();
   await page.getByRole("status").getByText(/Try again in \d+ seconds/u).waitFor();
   const retryButton = page.getByRole("button", { name: "Sign in securely" });
@@ -83,13 +112,13 @@ try {
   assert.equal(await retryButton.isEnabled(), true, "Retry-After cooldown should expire");
   report.flow.push("invalid credentials are generic and rate limits honor Retry-After");
 
-  await page.getByLabel("Username").fill("obsidian-admin");
-  await page.getByLabel("Password", { exact: true }).fill("admin39145");
+  await page.getByLabel("Username").fill(ownerUsername);
+  await page.getByLabel("Password", { exact: true }).fill(initialPassword);
   await page.getByRole("button", { name: "Sign in securely" }).click();
   await page.getByText("Update your password", { exact: true }).waitFor();
-  report.flow.push("bootstrap login requires forced password rotation");
+  report.flow.push("a restricted owner must rotate the password after login");
 
-  const newPassword = "RotatedOwnerPassword456!";
+  const newPassword = fixturePassword();
   const rotationCookies = await context.cookies(service.origin);
   const rotationCookieHeader = rotationCookies.map((cookie) => `${cookie.name}=${cookie.value}`).join("; ");
   const signOut = await globalThis.fetch(`${service.origin}/api/auth/sign-out`, {
@@ -103,17 +132,17 @@ try {
     body: "{}",
   });
   assert.equal(signOut.status, 200);
-  await page.getByLabel("Current password").fill("admin39145");
+  await page.getByLabel("Current password").fill(initialPassword);
   await page.getByLabel("New password").fill(newPassword);
   await page.getByRole("button", { name: "Change password" }).click();
   await page.getByRole("alert").getByText("Your owner session expired. Sign in again to continue.").waitFor();
-  await page.getByLabel("Username").fill("obsidian-admin");
-  await page.getByLabel("Password", { exact: true }).fill("admin39145");
+  await page.getByLabel("Username").fill(ownerUsername);
+  await page.getByLabel("Password", { exact: true }).fill(initialPassword);
   await page.getByRole("button", { name: "Sign in securely" }).click();
   await page.getByText("Update your password", { exact: true }).waitFor();
   report.flow.push("expired rotation session returns to login before retry");
 
-  await page.getByLabel("Current password").fill("admin39145");
+  await page.getByLabel("Current password").fill(initialPassword);
   await page.getByLabel("New password").fill(newPassword);
   await page.getByRole("button", { name: "Change password" }).click();
   await page.getByText(/All existing sessions and owner grants were revoked/u).waitFor();
@@ -127,7 +156,7 @@ try {
   const continuationRequest = page.waitForRequest((request) => request.url().endsWith("/oauth/authorize") && request.method() === "POST");
   await page.goto(`${service.origin}/login?${rawQuery}`, { waitUntil: "domcontentloaded" });
   await page.getByLabel("Username").waitFor();
-  await page.getByLabel("Username").fill("obsidian-admin");
+  await page.getByLabel("Username").fill(ownerUsername);
   await page.getByLabel("Password", { exact: true }).fill(newPassword);
   await page.getByRole("button", { name: "Sign in securely" }).click();
   const oauthRequest = await continuationRequest;
@@ -179,6 +208,7 @@ try {
     directory: recoveryDirectory,
     vaultPath,
     port: ownerPort,
+    ownerUsername,
     ownerPassword: newPassword,
     ownerUiMode: "react",
   });
@@ -191,7 +221,7 @@ try {
     ownerUiMode: "react",
   });
   const recoveryToken = (await fs.readFile(service.tokenPath, "utf8")).trim();
-  const recoveryPassword = "RecoveredOwnerPassword789!";
+  const recoveryPassword = fixturePassword();
   await page.goto(`${service.origin}/recover`, { waitUntil: "domcontentloaded" });
   await page.getByLabel("One-time recovery token").waitFor();
   await page.getByLabel("One-time recovery token").fill(recoveryToken);
@@ -200,7 +230,7 @@ try {
   await page.getByText("Recovery completed. Sign in with your new password.").waitFor();
   assert.equal(await page.evaluate("localStorage.length + sessionStorage.length"), 0);
   report.flow.push("one-time local recovery completes and returns to fresh login");
-  await page.getByLabel("Username").fill("obsidian-admin");
+  await page.getByLabel("Username").fill(ownerUsername);
   await page.getByLabel("Password", { exact: true }).fill(recoveryPassword);
   await page.getByRole("button", { name: "Sign in securely" }).click();
   await page.getByRole("heading", { name: /Account \/ admin/u }).waitFor();
