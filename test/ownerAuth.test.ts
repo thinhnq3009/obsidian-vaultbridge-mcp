@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import { setTimeout } from "node:timers/promises";
@@ -64,7 +65,7 @@ async function login() {
 describe("local owner HTTP lifecycle", () => {
   it("rejects external or alternate-listener test targets before sending fixture credentials", async () => {
     await start();
-    const outbound = vi.spyOn(globalThis, "fetch");
+    const outbound = vi.spyOn(http, "request");
     try {
       for (const route of ["https://example.invalid/setup", "//example.invalid/setup", "http://127.0.0.1:1/setup"]) {
         await expect(post(route, { token: "disposable-fixture" })).rejects.toThrow("disposable loopback");
@@ -293,10 +294,40 @@ describe("local owner HTTP lifecycle", () => {
     await start();
     const beforeRecovery = (await login()).cookies;
     await service!.close(); service = undefined;
-    await start({ recover: true });
-    expect((await post("/recover-owner", { token: fs.readFileSync(service!.tokenPath!, "utf8"), password: `${password}-new` })).status).toBe(200);
+    const recovery = await start({ recover: true });
+    const tokenPath = recovery.tokenPath!;
+    expect(tokenPath).toBe(path.join(directory, "setup-token"));
+    const localToken = fs.readFileSync(tokenPath, "utf8");
+    const nextPassword = `${password}-new`;
+    const recover = recovery.owner.recoverPassword.bind(recovery.owner);
+    // Only this unrelated, in-memory marker crosses the HTTP boundary. The
+    // disposable file token is consumed in process by the real owner service.
+    const marker = randomUUID();
+    const bridge = vi.spyOn(recovery.owner, "recoverPassword").mockImplementation(
+      (input, presented) => presented === marker ? recover(input, localToken) : Promise.resolve(false),
+    );
+    try {
+      expect((await post("/recover-owner", { token: randomUUID(), password: nextPassword })).status).toBe(400);
+      expect((await post("/recover-owner", { token: marker, password: nextPassword })).status).toBe(200);
+      expect((await post("/recover-owner", { token: marker, password: nextPassword })).status).toBe(404);
+    } finally { bridge.mockRestore(); }
+    expect(fs.existsSync(tokenPath)).toBe(false);
+    expect(await recover({ password: nextPassword }, localToken)).toBe(false);
     expect((await fetch(`${service!.origin}/api/auth/get-session`, { headers: { cookie: beforeRecovery } })).status).toBe(401);
-    expect((await post("/api/auth/sign-in/email", { username: email, password: `${password}-new` })).status).toBe(200);
+    expect((await post("/api/auth/sign-in/email", { username: email, password: nextPassword })).status).toBe(200);
+  });
+
+  it("rejects an expired disposable recovery token without consuming it", async () => {
+    await start();
+    await service!.close(); service = undefined;
+    const recovery = await start({ recover: true });
+    const localToken = fs.readFileSync(recovery.tokenPath!, "utf8");
+    const now = Date.now();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(now + 11 * 60_000);
+    try {
+      expect(await recovery.owner.recoverPassword({ password: `${password}-new` }, localToken)).toBe(false);
+    } finally { clock.mockRestore(); }
+    expect(fs.existsSync(recovery.tokenPath!)).toBe(true);
   });
 
   it("enforces persistent failure/backoff despite spoofed peer headers and concurrent login floods", async () => {

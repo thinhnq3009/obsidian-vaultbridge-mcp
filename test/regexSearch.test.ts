@@ -83,10 +83,10 @@ describe("bounded filesystem regex search", () => {
   it("supports workers when the host process uses an ESM eval entrypoint", async () => {
     const { stdout } = await run(process.execPath, [
       "--input-type=module", "--import", "tsx", "--eval",
-      'const { matchRegex } = await import(process.argv[1]); console.log(JSON.stringify([...await matchRegex("hello", false, ["Hello"])]));',
+      'const { matchRegex } = await import(process.argv[1]); console.log(JSON.stringify([...await matchRegex("hello", false, ["Say Hello"])]));',
       new URL("../src/backend/regex.ts", import.meta.url).href,
     ], { timeout: 6000, killSignal: "SIGKILL" });
-    expect(JSON.parse(stdout)).toEqual([0]);
+    expect(JSON.parse(stdout)).toEqual([[0, 4]]);
   });
 
   it.each(["scan", "indexed"] as const)("rechecks revoked path access after a worker finishes in %s mode", async (mode) => {

@@ -1,6 +1,6 @@
 import fs from "node:fs";
 
-import { McpServer, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { McpServer, type RegisteredTool, type ToolCallback } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { AnySchema, ZodRawShapeCompat } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import type { RequestHandlerExtra } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import type { CallToolResult, ServerNotification, ServerRequest } from "@modelcontextprotocol/sdk/types.js";
@@ -9,6 +9,8 @@ import { FilesystemVaultBackend } from "./backend/filesystem.js";
 import { LocalRestBackend } from "./backend/localRest.js";
 import type { VaultBackend } from "./backend/types.js";
 import { toolRegistrars } from "./tools/index.js";
+import { toolAnnotations } from "./tools/annotations.js";
+import { installScopedDiscovery } from "./tools/discovery.js";
 import type { AppConfig } from "./types.js";
 
 export type ApplicationContext = { backend: VaultBackend; close(): Promise<void> };
@@ -21,13 +23,15 @@ export async function createApplication(config: AppConfig): Promise<ApplicationC
   return { backend, close: () => backend.close() };
 }
 
-type McpServerOptions = { colorfulLogs?: boolean; requestScoped?: boolean };
+type McpServerOptions = { colorfulLogs?: boolean; requestScoped?: boolean; scopedDiscovery?: boolean };
 
 export function createMcpServer(backend: VaultBackend, options: McpServerOptions = {}) {
   const { name, version } = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { name: string; version: string };
   const server = new McpServer({ name, version });
-  installToolCallLogging(server, { ...options, requestScoped: backend.requestScoped === true }, backend);
+  const catalog = options.scopedDiscovery && backend.requestScoped ? new Map<string, RegisteredTool>() : undefined;
+  installToolRegistration(server, { ...options, requestScoped: backend.requestScoped === true }, backend, catalog);
   for (const registerTool of toolRegistrars) registerTool(server, backend);
+  if (catalog) installScopedDiscovery(server, backend, catalog);
   return server;
 }
 
@@ -36,9 +40,17 @@ export async function createServer(config: AppConfig, options: { application?: A
   return { server: createMcpServer(application.backend, { colorfulLogs: config.colorfulLogs }), backend: application.backend, application };
 }
 
-function installToolCallLogging(server: McpServer, options: McpServerOptions, backend: VaultBackend): void {
+function installToolRegistration(server: McpServer, options: McpServerOptions, backend: VaultBackend, catalog?: Map<string, RegisteredTool>): void {
   const registerTool = server.registerTool.bind(server);
-  server.registerTool = ((name, config, callback) => registerTool(name, config, wrapToolCallback(name, callback, options, backend))) as McpServer["registerTool"];
+  server.registerTool = ((name, config, callback) => {
+    const tool = registerTool(
+      name,
+      { ...config, annotations: { ...config.annotations, ...toolAnnotations(name) } },
+      wrapToolCallback(name, callback, options, backend),
+    );
+    catalog?.set(name, tool);
+    return tool;
+  }) as McpServer["registerTool"];
 }
 
 function wrapToolCallback<InputArgs extends ToolInputSchema>(toolName: string, callback: ToolCallback<InputArgs>, options: McpServerOptions, backend: VaultBackend): ToolCallback<InputArgs> {
