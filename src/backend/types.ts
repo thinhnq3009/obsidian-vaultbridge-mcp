@@ -65,7 +65,9 @@ export type SearchQuery = {
   frontmatter?: Record<string, unknown>;
   limit: number;
   cursor?: string;
-  sort?: "relevance" | "path";
+  /** Inclusive lower bound on filesystem modification time, in epoch milliseconds. */
+  modifiedSince?: number;
+  sort?: "relevance" | "path" | "modified_desc";
 };
 
 export type SearchResponse = {

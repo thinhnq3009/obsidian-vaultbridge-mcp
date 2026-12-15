@@ -9,7 +9,7 @@ export const ownerHtml = `<!doctype html>
 <label>Allowed subtree (for example Notes; required) <input id="grant-path" autocomplete="off"></label>
 <p>This preset permits only read note, metadata, list, stat and search. For other exact action/tool grants use the owner-only API described in the operator guide.</p>
 <button id="oauth-accept" disabled>Approve read-only subtree and OAuth scopes</button><button id="oauth-deny" disabled>Deny</button></section>
-<section id="setup" hidden><h2>Local owner recovery</h2><p>Read the one-time recovery token from the protected file shown by the CLI. It expires after ten minutes.</p>
+<section id="setup" hidden><h2>Local owner recovery</h2><p>Use the one-time token from your private local recovery session. It expires after ten minutes.</p>
 <form id="setup-form"><label>Recovery token <input name="token" type="password" autocomplete="off" required maxlength="128"></label>
 <label>New password (12–128 characters) <input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><button>Save owner</button></form></section>
 <section id="login" hidden><h2>Login</h2><form id="login-form"><label>Username or legacy email <input name="username" autocomplete="username" maxlength="254" required></label>
@@ -22,7 +22,7 @@ export const ownerHtml = `<!doctype html>
 <button>Change password and sign out</button></form>
 <p>Logout, all-session revocation and local owner recovery also disable this owner's OAuth vault grants. Explicit consent is required to grant access again.</p>
 <section id="grants" hidden><h3>Local client grants</h3><p>Revocation blocks the next operation. It does not promise upstream refresh-family invalidation. Regranting a client may authorize its still-active tokens.</p><div id="grant-list"></div></section>
-<p>Forgotten password? Stop this owner service, then run owner-auth --recover-owner locally. Recovery revokes every session. No public registration or email reset is available.</p></section>
+<p>Forgotten password? Follow the offline recovery instructions in the operator guide on the owner host. Recovery revokes every session. No public registration or email reset is available.</p></section>
 </main><script src="/owner.js" defer></script></body></html>`;
 
 export const ownerScript = `"use strict";

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ownerHtml, ownerScript } from "../src/auth/ui.js";
@@ -130,12 +131,13 @@ describe("minimal owner UI behavior independent from HTTP", () => {
     await ready();
     expect(document.getElementById("rotation-warning")!.hidden).toBe(false);
     expect(document.getElementById("grants")!.hidden).toBe(true);
-    formData(document, "change-password-form", { currentPassword: "admin39145", newPassword: "A-new-password-123!" })
+    const rotation = { currentPassword: randomUUID(), newPassword: randomUUID() };
+    formData(document, "change-password-form", rotation)
       .dispatchEvent(new window.Event("submit", { cancelable: true }));
     await vi.waitFor(() => expect(fetcher).toHaveBeenCalledWith("/api/auth/change-password", expect.objectContaining({
       method: "POST", credentials: "same-origin",
       headers: { "Content-Type": "application/json", "X-VaultBridge-CSRF": "1" },
-      body: JSON.stringify({ currentPassword: "admin39145", newPassword: "A-new-password-123!" }),
+      body: JSON.stringify(rotation),
     })));
   });
   it("does not offer first-run registration", async () => {
@@ -149,8 +151,11 @@ describe("minimal owner UI behavior independent from HTTP", () => {
   it("shows recovery without email and submits only token and new password", async () => {
     const { document, window, fetcher } = page({ hasOwner: true, recovering: true }); await ready();
     expect(document.getElementById("setup")!.hidden).toBe(false);
-    formData(document, "setup-form", { token: "recover", password: "new-password-123" }).dispatchEvent(new window.Event("submit", { cancelable: true }));
-    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledWith("/recover-owner", expect.objectContaining({ body: JSON.stringify({ token: "recover", password: "new-password-123" }) })));
+    const recovery = { token: randomUUID(), password: randomUUID() };
+    formData(document, "setup-form", recovery).dispatchEvent(new window.Event("submit", { cancelable: true }));
+    await vi.waitFor(() => expect(fetcher).toHaveBeenCalledWith("/recover-owner", expect.objectContaining({
+      body: JSON.stringify(recovery),
+    })));
   });
 
   it("renders account identity as text, allows logout and all-session revocation", async () => {
@@ -169,7 +174,8 @@ describe("minimal owner UI behavior independent from HTTP", () => {
     const { document, window, fetcher } = page({ hasOwner: true, recovering: false }); await ready();
     expect(document.getElementById("login")!.hidden).toBe(false);
     fetcher.mockResolvedValueOnce(new Response("<script>bad</script>", { status: 429, headers: { "Retry-After": "900" } }));
-    formData(document, "login-form", { username: "owner@example.test", password: "wrong" }).dispatchEvent(new window.Event("submit", { cancelable: true }));
+    formData(document, "login-form", { username: "owner@example.test", password: randomUUID() })
+      .dispatchEvent(new window.Event("submit", { cancelable: true }));
     await vi.waitFor(() => expect(document.getElementById("status")!.textContent).toContain("900 seconds"));
     expect(document.getElementById("status")!.innerHTML).not.toContain("<script>");
   });

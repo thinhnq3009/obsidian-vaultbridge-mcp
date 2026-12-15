@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
@@ -6,7 +7,6 @@ import { afterEach, describe, expect, it } from "vitest";
 import { startOwnerServer } from "../src/auth/http.js";
 import { ownerHtml, ownerScript } from "../src/auth/ui.js";
 
-const password = "DisposableOwnerPassword123!";
 let root: string;
 let service: Awaited<ReturnType<typeof startOwnerServer>> | undefined;
 
@@ -41,7 +41,7 @@ async function start(mode: "legacy" | "react", uiDirectory?: string, rootPath?: 
     directory: path.join(root, "auth"),
     vaultPath,
     port: 0,
-    ownerPassword: password,
+    ownerPassword: `Aa1!${randomUUID()}`,
     ownerUiMode: mode,
     ...(uiDirectory === undefined ? {} : { ownerUiDirectory: uiDirectory }),
   });

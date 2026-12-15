@@ -29,6 +29,15 @@ export function createRequestBackend(backend: VaultBackend, options: RequestBack
   return new AuthorizedVaultBackend(backend, options.context, Object.freeze({ ...options }));
 }
 
+type DiscoveryRequirements = Readonly<Record<string, readonly PathAction[] | null>>;
+
+/** Process-owned tool metadata only; never a source of authority for calls. */
+export async function discoverableTools(backend: VaultBackend, requirements: DiscoveryRequirements): Promise<ReadonlySet<string>> {
+  if (!(backend instanceof AuthorizedVaultBackend)) return new Set();
+  try { return await backend.discoverableTools(requirements); }
+  catch { return new Set(); } // No stale or unfiltered fallback on provider/store errors.
+}
+
 /** All VaultBackend entry points are explicit; future additions must typecheck here. */
 class AuthorizedVaultBackend implements VaultBackend {
   public readonly requestScoped = true;
@@ -36,6 +45,30 @@ class AuthorizedVaultBackend implements VaultBackend {
   // Tool identity is process-owned, established by registerTool, never tool input.
   private readonly tool = new AsyncLocalStorage<Readonly<{ name: string; grants: GrantReader }>>();
   public constructor(private readonly backend: FilesystemVaultBackend, private readonly context: OAuthContext, private readonly options: RequestBackendOptions) {}
+
+  public async discoverableTools(requirements: DiscoveryRequirements): Promise<ReadonlySet<string>> {
+    await this.options.verifyRequest?.();
+    assertTrustedContext(this.context);
+    const grant = this.options.grants.get(this.context.grantId);
+    const visible = new Set<string>();
+    if (!grant || grant.revoked) return visible;
+
+    // One immutable view per list request. Use the same identity, scope, action
+    // and path checks as invocation, without enumerating the vault or other grants.
+    const snapshot: GrantReader = { get: (id) => id === grant.grantId ? grant : undefined };
+    const candidates = new Set([...grant.principalPermissions, ...grant.clientPermissions].map((rule) => rule.path));
+    const named = new Set(grant.clientPermissions.flatMap((rule) => rule.tools));
+    for (const [name, actions] of Object.entries(requirements)) {
+      if (!actions?.length || !named.has(name)) continue;
+      try {
+        const checks = actions.map((action) => new OperationAuthorization(
+          this.context, snapshot, this.options.vaultId, this.options.resource, name, action,
+        ));
+        if (this.backend.hasDiscoveryTarget(checks, candidates)) visible.add(name);
+      } catch { /* Not granted every required action. */ }
+    }
+    return visible;
+  }
 
   public async runWithTool<T>(name: string, callback: () => Promise<T>): Promise<T> {
     // Admission also covers tool-level no-ops (e.g. rename to the same name).
