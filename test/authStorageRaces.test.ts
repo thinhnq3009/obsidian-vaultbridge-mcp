@@ -89,7 +89,10 @@ describe("owner storage descriptor validation", () => {
     });
     await expect(openAuthStorage(directory, vault)).rejects.toMatchObject({ code: "EEXIST" });
     expect(fs.readFileSync(secretPath, "utf8")).toBe("c".repeat(64));
-    expect(fs.existsSync(path.join(directory, "auth.sqlite"))).toBe(false);
+    // A failed exclusive write must leave only our empty reservation; rolling
+    // it back by pathname is not safe. The competing key remains usable.
+    expect(fs.statSync(path.join(directory, "auth.sqlite")).size).toBe(0);
+    expect(fs.existsSync(`${directory}.lock`)).toBe(false);
     vi.restoreAllMocks();
     const retry = await openAuthStorage(directory, vault);
     try { expect(retry.secret).toBe("c".repeat(64)); } finally { await retry.close(); }
@@ -110,6 +113,51 @@ describe("owner storage descriptor validation", () => {
     });
     await expect(openAuthStorage(directory, vault)).rejects.toThrow("changed during initialization");
     expect(fs.readFileSync(databasePath, "utf8")).toBe("do not open or modify");
+  });
+
+  it("never generates a key when a competing database appears before exclusive creation", async () => {
+    const secretPath = path.join(directory, "session.key");
+    const databasePath = path.join(directory, "auth.sqlite");
+    fs.unlinkSync(secretPath);
+    const open = fs.openSync;
+    let created = false;
+    vi.spyOn(fs, "openSync").mockImplementation((file, flags, mode) => {
+      if (file === databasePath && flags === "wx" && !created) {
+        created = true;
+        fs.writeFileSync(databasePath, "unrelated database; preserve", { mode: 0o600 });
+      }
+      return open(file, flags, mode);
+    });
+    await expect(openAuthStorage(directory, vault)).rejects.toThrow();
+    expect(created).toBe(true);
+    expect(fs.existsSync(secretPath)).toBe(false);
+    expect(fs.readFileSync(databasePath, "utf8")).toBe("unrelated database; preserve");
+    expect(fs.existsSync(`${directory}.lock`)).toBe(false);
+  });
+
+  it("retains a closed, empty reservation and fails closed after a key write error", async () => {
+    const secretPath = path.join(directory, "session.key");
+    const databasePath = path.join(directory, "auth.sqlite");
+    fs.unlinkSync(secretPath);
+    const open = vi.spyOn(fs, "openSync");
+    const write = fs.writeFileSync;
+    vi.spyOn(fs, "writeFileSync").mockImplementation((file, data, options) => {
+      if (file === secretPath) throw new Error("injected write error");
+      return write(file, data, options);
+    });
+    await expect(openAuthStorage(directory, vault)).rejects.toThrow("injected write error");
+    const index = open.mock.calls.findIndex(([file, flags]) => file === databasePath && flags === "wx");
+    expect(index).toBeGreaterThanOrEqual(0);
+    const fd: unknown = open.mock.results[index]?.value;
+    if (typeof fd !== "number") throw new Error("Expected a reserved database descriptor");
+    expect(() => fs.fstatSync(fd)).toThrow();
+    vi.restoreAllMocks();
+    expect(fs.statSync(databasePath).size).toBe(0);
+    expect(fs.existsSync(`${directory}.lock`)).toBe(false);
+    await expect(openAuthStorage(directory, vault)).rejects.toThrow("Missing owner session key");
+    expect(fs.existsSync(secretPath)).toBe(false);
+    expect(fs.statSync(databasePath).size).toBe(0);
+    expect(fs.existsSync(`${directory}.lock`)).toBe(false);
   });
 
   it("bounds key reads and releases descriptors and locks after malformed content", async () => {
@@ -154,7 +202,7 @@ describe("owner storage descriptor validation", () => {
   it.skipIf(process.platform === "win32")("rejects dangling key, database and sidecar links without creating targets", async () => {
     for (const name of ["session.key", "auth.sqlite", "auth.sqlite-wal", "auth.sqlite-shm", "setup-token"]) {
       const file = path.join(directory, name);
-      if (fs.existsSync(file)) fs.unlinkSync(file);
+      fs.rmSync(file, { force: true });
       const target = path.join(root, `missing-${name}`);
       fs.symlinkSync(target, file);
       await expect(openAuthStorage(directory, vault)).rejects.toThrow("Unsafe");
