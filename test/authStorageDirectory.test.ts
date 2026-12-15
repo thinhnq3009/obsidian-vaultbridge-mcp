@@ -13,7 +13,8 @@ afterEach(() => {
 });
 
 describe("owner storage directory identity", () => {
-  it.each(["replacement", "permissions"])("rejects %s while waiting for the directory lock before writing credentials", async (change) => {
+  const cases = process.platform === "win32" ? ["replacement", "vault marker"] : ["replacement", "permissions", "vault marker"];
+  it.each(cases)("rejects %s while waiting for the directory lock before writing credentials", async (change) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "owner-directory-"));
     roots.push(root);
     const directory = path.join(root, "identity");
@@ -26,11 +27,10 @@ describe("owner storage directory identity", () => {
       if (change === "replacement") {
         fs.renameSync(directory, `${directory}.saved`);
         fs.mkdirSync(directory, { mode: 0o700 });
-      } else if (process.platform !== "win32") {
+      } else if (change === "permissions") {
         fs.chmodSync(directory, 0o755);
       } else {
-        fs.renameSync(directory, `${directory}.saved`);
-        fs.mkdirSync(directory, { mode: 0o700 });
+        fs.mkdirSync(path.join(directory, ".obsidian"));
       }
       return release;
     });
@@ -39,8 +39,8 @@ describe("owner storage directory identity", () => {
       await store.close();
       return "accepted";
     });
-    await expect(attempt).rejects.toThrow(/directory/u);
-    expect(fs.readdirSync(directory)).toEqual([]);
+    await expect(attempt).rejects.toThrow(change === "vault marker" ? /inside an Obsidian vault/u : /directory/u);
+    expect(fs.readdirSync(directory)).toEqual(change === "vault marker" ? [".obsidian"] : []);
     expect(fs.existsSync(`${directory}.lock`)).toBe(false);
   });
 });

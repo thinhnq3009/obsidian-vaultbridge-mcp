@@ -5,11 +5,27 @@ import os from "node:os";
 import { createHash, randomBytes } from "node:crypto";
 import { generateKeyPair, SignJWT } from "jose";
 
-import { startHttpServer } from "../src/http.js";
+import { registerHooks } from "node:module";
+import { fetchClientMetadataResource, verifyMetadataReads } from "./oauthMetadataFixture.mjs";
 import { makeConfig } from "../test/helpers.js";
 import { runE2E } from "./e2eLifecycle.js";
 import { verifyNativeFlow } from "./e2eNativeFlow.js";
 import { verifyDiscovery } from "./e2eDiscovery.js";
+
+// Replace only CIMD's HTTPS I/O in this standalone test process. Keep the
+// actual provider, HTTP listeners, grant manager and native SDK client.
+registerHooks({
+  resolve(specifier, context, nextResolve) {
+    if (specifier === "@better-auth/cimd/node") {
+      return { shortCircuit: true, url: new URL("./oauthMetadataFixture.mjs", import.meta.url).href };
+    }
+    return nextResolve(specifier, context);
+  },
+});
+if ((await import("@better-auth/cimd/node")).fetchClientMetadataResource !== fetchClientMetadataResource) {
+  throw new Error("Offline metadata fixture not installed; refusing to run");
+}
+const { startHttpServer } = await import("../src/http.js");
 
 async function runLocalE2E(lifecycle) {
   const fetch = lifecycle.fetch;
@@ -35,6 +51,16 @@ async function runLocalE2E(lifecycle) {
   const publicOrigin = `http://127.0.0.1:${mcpPort}`;
   const ownerOrigin = `http://127.0.0.1:${ownerPort}`;
   const ownerPassword = "DisposablePassword123!";
+  const loopbackFetch = globalThis.fetch;
+  globalThis.fetch = (input, init) => {
+    const target = new URL(input instanceof globalThis.Request ? input.url : input);
+    if (target.origin !== ownerOrigin && target.origin !== publicOrigin) {
+      throw new Error("Non-loopback request refused in offline smoke");
+    }
+    return loopbackFetch(input, { ...init, redirect: init?.redirect === "manual" ? "manual" : "error" });
+  };
+  console.log("Live metadata diagnostic: NOT RUN (opt-in: npm run diagnose:oauth-metadata)");
+  console.log("Actual ChatGPT connector interoperability: NOT RUN");
 
   console.log(`Disposable vault: ${vaultPath}`);
   console.log(`Public MCP: ${publicOrigin}`);
@@ -216,9 +242,8 @@ async function runLocalE2E(lifecycle) {
   });
   console.log(`  Token 'none' probe status: ${tokenProbeNone.status}`);
   const noneBody = await tokenProbeNone.json();
-  console.log(`  Token 'none' response: ${JSON.stringify(noneBody)}`);
   if (tokenProbeNone.status !== 400 || noneBody.error !== "invalid_client" || !noneBody.error_description?.includes("private_key_jwt")) {
-    throw new Error(`Expected invalid_client for 'none' auth method, got status ${tokenProbeNone.status}: ${JSON.stringify(noneBody)}`);
+    throw new Error(`Expected invalid_client for 'none' auth method, got status ${tokenProbeNone.status}`);
   }
   console.log("  ✓ Expected provider security enforcement: client registered for private_key_jwt cannot use none");
 
@@ -254,7 +279,7 @@ async function runLocalE2E(lifecycle) {
       forgedBody.error_description !== "client assertion signature verification failed") {
     throw new Error(`Expected 400/401 for forged client assertion, got ${forgedRes.status}`);
   }
-  console.log("  ✓ Untrusted client assertion correctly rejected fail-closed (not in ChatGPT JWKS)");
+  console.log("  ✓ Untrusted client assertion correctly rejected fail-closed (fixture JWKS)");
 
   // 7. Revocation
   console.log(`\n[7] Testing Revocation on private owner port ${ownerPort}...`);
@@ -349,6 +374,7 @@ async function runLocalE2E(lifecycle) {
     notePath: "Notes/Welcome.md", deniedPath: "Secret/Confidential.md", expectedContent: "permitted content",
   });
 
+  verifyMetadataReads();
   console.log("  ✓ Negative security verifications PASSED");
 
   console.log("\n======================================================================");
@@ -358,7 +384,7 @@ async function runLocalE2E(lifecycle) {
   console.log("Public-Origin Consistent Discovery:        PASS");
   console.log(`Authorize 302 Redirect to Loopback:        PASS (http://127.0.0.1:${ownerPort}/login)`);
   console.log("Local Owner Sign-In & Scoped Consent:      PASS");
-  console.log("ChatGPT-shaped authorize/callback:         PASS (provider diagnostic, not a real client)");
+  console.log("ChatGPT-shaped authorize/callback:         PASS (fixture CIMD/JWKS only)");
   console.log("Enforce RFC 7523 private_key_jwt:          PASS (client cannot use 'none')");
   console.log("Reject Forged Client Assertion:            PASS (untrusted key fails closed)");
   console.log("PKCE S256 Verifier Mismatch Isolated:      PASS (code verification failed)");

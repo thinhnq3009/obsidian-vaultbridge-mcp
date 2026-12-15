@@ -177,9 +177,17 @@ try {
     const environment = Object.fromEntries(Object.entries(process.env).filter(([key, value]) =>
       value !== undefined && /^(?:path|systemroot|windir|comspec|pathext|home|userprofile|tmp|temp|tmpdir)$/iu.test(key),
     )) as Record<string, string>;
+    const npx = path.join(path.dirname(npmCli), "npx-cli.js");
+    if (!historicalPublished) {
+      const info = (flag: string): string => execFileSync(process.execPath, [
+        npx, "--offline", "--no", "--", executable, flag,
+      ], { cwd: consumer, env: environment, encoding: "utf8", timeout: 15_000 });
+      assert.equal(info("--version").trim(), manifest.version);
+      assert.match(info("--help"), /check-config/);
+    }
     const transport = new StdioClientTransport({
       command: process.execPath,
-      args: [path.join(path.dirname(npmCli), "npx-cli.js"), "--offline", "--no", "--", executable,
+      args: [npx, "--offline", "--no", "--", executable,
         "--vault", vault, "--stdio", "--backend", "filesystem", "--index-mode", "scan", "--watch-mode", "off", "--cache-dir", cache],
       cwd: consumer, env: environment, stderr: "pipe",
     });

@@ -20,7 +20,7 @@ export class VaultAccessPolicy {
     this.writePrefixes = writePaths.map(normalizeRelative).filter(Boolean);
   }
 
-  public async resolve(input: string, access: Access, mustExist: boolean, denyRoot = false): Promise<{ relative: string; absolute: string }> {
+  public async resolve(input: string, access: Access, mustExist: boolean, denyRoot = false): Promise<{ relative: string; absolute: string; canonical: string }> {
     const relative = this.authorize(input, access);
     const absolute = path.resolve(this.root, ...relative.split("/").filter(Boolean));
     this.assertInside(absolute);
@@ -32,7 +32,7 @@ export class VaultAccessPolicy {
       throw new VaultError("Deleting or moving the vault root is not allowed.", { code: "ACCESS_DENIED" });
     }
     if (mustExist && !(await exists(absolute))) throw new VaultError(`Path does not exist: ${relative}`, { code: "NOT_FOUND" });
-    return { relative, absolute };
+    return { relative, absolute, canonical };
   }
 
   /** Allows walking ancestors of read scopes without authorizing their contents. */
@@ -59,8 +59,12 @@ export class VaultAccessPolicy {
       if (path.relative(absolute, canonical) !== "") return false;
       if (!directory) this.assertAllowed(normalizeRelative(path.relative(this.root, canonical)), "read");
       return !(await fs.lstat(absolute)).isSymbolicLink();
-    } catch {
-      return false;
+    } catch (error) {
+      // Denied and definitively missing paths must be pruned. A transient I/O
+      // failure is not a deletion: fail this read and retry the check later.
+      if (error instanceof VaultError && ["ACCESS_DENIED", "INVALID_PATH"].includes(error.code)) return false;
+      if (error instanceof Error && "code" in error && ["ENOENT", "ENOTDIR", "ELOOP"].includes(String(error.code))) return false;
+      throw new VaultError("Could not verify a search path. Retry after storage recovers.", { code: "INDEX_ERROR" });
     }
   }
 

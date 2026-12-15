@@ -112,18 +112,25 @@ function readSessionKey(file: string): string {
   }
 }
 
-export async function openAuthStorage(directory: string, vaultPath: string) {
-  assertOutsideVault(directory, vaultPath);
-  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
-  const stat = fs.lstatSync(directory);
+function checkPrivateDirectory(directory: string, expected?: fs.BigIntStats): fs.BigIntStats {
+  const stat = fs.lstatSync(directory, { bigint: true });
   if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error("Unsafe owner auth directory");
-  if (process.platform !== "win32" && ((stat.mode & 0o077) !== 0 || stat.uid !== process.getuid?.())) {
+  if (expected && (stat.dev !== expected.dev || stat.ino !== expected.ino)) {
+    throw new Error("Owner auth directory changed while acquiring its lock");
+  }
+  if (process.platform !== "win32" && ((stat.mode & 0o077n) !== 0n || stat.uid !== BigInt(process.getuid?.() ?? -1))) {
     throw new Error("Owner auth directory must be owned by this user with mode 0700");
   }
   for (const name of ["session.key", "auth.sqlite", "auth.sqlite-wal", "auth.sqlite-shm", "setup-token"]) {
-    const file = path.join(directory, name);
-    privateEntry(file);
+    privateEntry(path.join(directory, name));
   }
+  return stat;
+}
+
+export async function openAuthStorage(directory: string, vaultPath: string) {
+  assertOutsideVault(directory, vaultPath);
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const stat = checkPrivateDirectory(directory);
   restrictWindowsAccess(directory, true);
   const release = await lockfile.lock(directory, { realpath: true, retries: 0 });
   let database: DatabaseSync | undefined;
@@ -131,15 +138,11 @@ export async function openAuthStorage(directory: string, vaultPath: string) {
   try {
     // Acquiring the process lock yields. Recheck the same private directory
     // before any credential/database operation uses its pathname.
-    const lockedStat = fs.lstatSync(directory);
-    if (!lockedStat.isDirectory() || lockedStat.isSymbolicLink()
-      || lockedStat.dev !== stat.dev || lockedStat.ino !== stat.ino) {
-      throw new Error("Owner auth directory changed while acquiring its lock");
-    }
-    if (process.platform !== "win32" && ((lockedStat.mode & 0o077) !== 0 || lockedStat.uid !== process.getuid?.())) {
-      throw new Error("Owner auth directory must be owned by this user with mode 0700");
-    }
     assertOutsideVault(directory, vaultPath);
+    checkPrivateDirectory(directory, stat);
+    // A Windows DACL is not reflected in POSIX mode bits; reapply only after
+    // verifying both the directory identity and all candidate entries.
+    if (process.platform === "win32") restrictWindowsAccess(directory, true);
     const secretPath = path.join(directory, "session.key");
     const databasePath = path.join(directory, "auth.sqlite");
     if (!privateEntry(secretPath)) {

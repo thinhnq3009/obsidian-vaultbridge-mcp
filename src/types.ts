@@ -35,6 +35,7 @@ export type AppConfig = {
   mcpHttpTlsProxy?: boolean;
   mcpAuthMode?: "oauth" | "token" | "none";
   mcpOauthEnabled?: boolean;
+  mcpOauthScopedDiscovery?: boolean;
   mcpOauthIssuer?: string;
   mcpAuthDirectory?: string;
   mcpOwnerPort?: number;
@@ -60,6 +61,8 @@ export type VaultErrorCode =
   | "CONFLICT"
   | "UNSUPPORTED_CAPABILITY"
   | "INDEX_ERROR"
+  | "CLEANUP_ERROR"
+  | "INVALID_ENCODING"
   | "INVALID_QUERY"
   | "INVALID_MARKDOWN"
   | "AMBIGUOUS_HEADING"
@@ -136,6 +139,7 @@ export type SearchResult = {
   path: string;
   score?: number;
   snippet?: string;
+  modified_at?: string;
 };
 
 export type NoteStat = {

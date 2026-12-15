@@ -34,17 +34,23 @@ failure, pathname replacement before open and after key open, and dangling
 symlinks. Existing owner-auth coverage retains WAL, migrations, hard-link and
 permission rejection, locking and recovery checks.
 
+### #55 — directory checks after locking
+
+Before any key or database operation, initialization rechecks vault separation,
+directory type and identity (using full-width device and inode values), POSIX
+ownership and permissions, and the expected private files after the asynchronous
+lock acquisition. On Windows the DACL is then reapplied. A failed check releases
+the lock. Disposable tests cover a changed directory, a new vault marker and
+(on POSIX) changed permissions; they are not a Windows ACL sign-off.
+
 ### Remaining trust boundary
 
 `node:sqlite` accepts a **pathname**, not an already-validated descriptor.
 Identity comparisons detect ordinary persistent swaps but cannot make its
 open atomic against a malicious writer that swaps entries away and back.
 The same limitation applies to directory/ancestor changes, SQLite sidecars,
-Windows ACL pathname operations, and the initializer rollback's identity-check
-followed by pathname unlink. None of these pathname operations is atomic
-against a writer that can mutate private app data between calls. No claim is
-made that a same-user attacker with write access to private app data is
-sandboxed.
+and Windows ACL pathname operations. No claim is made that a same-user
+attacker with write access to private app data is sandboxed.
 
 Do not close #55 or #56 until the exact scanner paths and supported-platform
 behavior have been reviewed on the final SHA. Eliminating all pathname races
@@ -72,14 +78,3 @@ disposition. Alert 7 and alert 8 API reads returned HTTP 404 on November 2,
 2026 with the current CLI credentials; the exact traces and live dispositions
 could not be verified. No alert was dismissed and no review thread resolved.
 Final-SHA CodeQL and reviewer approval remain required for #57.
-
-## #55 — directory change across lock acquisition
-
-Initialization now compares the directory device/inode, type, ownership and
-permissions after the asynchronous lock acquisition and rechecks vault
-separation before creating credentials or opening SQLite. Disposable regressions
-replace the directory or loosen its permissions at that exact boundary; both
-failed before this correction and pass after it. Failure releases the lock.
-This detects persistent changes across the await; the pathname-based SQLite
-trust boundary described above remains. Final CodeQL and security review are
-still required; this change alone does not close #55.

@@ -32,6 +32,23 @@ privileged status/index/active-file operations remain denied. Authenticated
 tool denials use sanitized MCP `isError` results; HTTP 403 is used for absent
 request-level vault authorization. HTTP budgets return 429 + Retry-After.
 
+## Optional scoped tool discovery
+
+Set `MCP_OAUTH_SCOPED_DISCOVERY=true` on an existing OAuth HTTP server to
+filter `tools/list`. This does not enable OAuth, add a tool to a grant, or
+affect STDIO or static-token clients. The default is the full catalog.
+
+Each list request checks the current grant and token, explicit tool names,
+required actions and overlapping owner, client and server path scopes.
+It returns only ordinary tool descriptors, never grant paths or identities.
+Privileged and unsupported operations are omitted. There is no shared catalog
+cache; clients should refresh after a grant change.
+
+Discovery is advisory: it does not check file existence or aliases. A listed
+operation may need extra permissions depending on its arguments (for example
+listing children for a recursive delete). Every call still checks current
+permissions, canonical paths and applicable revision guards independently.
+
 ## Owner-only consent and grant management
 
 The loopback owner UI/API remains separate from public MCP. All mutations

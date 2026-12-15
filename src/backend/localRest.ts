@@ -62,9 +62,9 @@ export class LocalRestBackend implements VaultBackend {
     const path = this.writable(input); if (expectedRevision !== undefined) throw unsupported("revision-checked appends");
     return this.client.appendToNote(path, content);
   }
-  public async deletePath(input: string, options?: { recursive?: boolean; expectedRevision?: string }) {
+  public async deletePath(input: string, options?: { expectedTreeRevision?: string; recursive?: boolean; expectedRevision?: string }) {
     const path = this.writable(input);
-    if (options?.recursive || options?.expectedRevision !== undefined) throw unsupported("recursive or revision-checked deletion");
+    if (options?.recursive || options?.expectedRevision !== undefined || options?.expectedTreeRevision !== undefined) throw unsupported("recursive or revision-checked deletion");
     if ((await this.statPath(path)).kind !== "file") throw unsupported("folder deletion");
     await this.client.deletePath(path);
   }
